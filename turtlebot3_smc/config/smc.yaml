@@ -1,0 +1,30 @@
+# Controller, avoidance and trajectory defaults shared by simulation and hardware.
+smc_tracker:
+  ros__parameters:
+    control_rate: 20.0
+    controller: smc
+    smc:
+      k0: 12.0
+      q1: 1.2
+      p1: 0.04
+      phi1: 0.03
+      q2: 2.5
+      p2: 0.35
+      phi2: 0.08
+      lam1: 0.6
+      lam2: 0.8
+      mode: sat
+    avoidance: true
+    avoid:
+      r_safe: 0.30
+      d_max: 0.9
+      lookahead: 1.5
+      lookbehind: 0.35
+      max_slope: 0.5
+      r_hard: 0.16
+      funnel: 0.3
+    stop_distance: 0.22
+    slow_distance: 0.45
+    cruise_speed: 0.15
+    margin: 0.75
+    accel: 0.25

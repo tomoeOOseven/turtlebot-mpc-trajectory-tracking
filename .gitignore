@@ -1,0 +1,21 @@
+__pycache__/
+*.pyc
+.pytest_cache/
+build/
+install/
+log/
+*.launch.log
+# LaTeX intermediates
+*.aux
+*.log
+*.out
+*.toc
+*.nav
+*.snm
+*.vrb
+*.bbl
+*.blg
+*.synctex.gz
+# assignment brief (kept locally, not part of the repository)
+Endsem_Project.pdf
+results/sim/run_log.txt

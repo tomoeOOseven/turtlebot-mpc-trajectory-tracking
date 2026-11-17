@@ -1,0 +1,4 @@
+# gazebo_ros parameters: publish /clock at 200 Hz (the default 10 Hz starves a 20 Hz loop)
+gazebo:
+  ros__parameters:
+    publish_rate: 200.0

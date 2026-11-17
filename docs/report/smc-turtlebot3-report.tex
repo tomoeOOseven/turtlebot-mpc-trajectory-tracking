@@ -1,0 +1,653 @@
+\documentclass[conference]{IEEEtran}
+\IEEEoverridecommandlockouts
+
+\usepackage[T1]{fontenc}
+\usepackage{amsmath,amssymb,amsthm}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{xcolor}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,fit,calc}
+\usepackage{cite}
+\usepackage[hidelinks]{hyperref}
+
+\graphicspath{{../figures/}}
+\definecolor{c1}{HTML}{2A78D6}
+\definecolor{c2}{HTML}{EB6834}
+\definecolor{ink2}{HTML}{52514E}
+\definecolor{soft}{HTML}{F4F3EF}
+\newcommand{\vect}[1]{\mathbf{#1}}
+\newcommand{\sat}{\operatorname{sat}}
+\newtheorem{proposition}{Proposition}
+
+\begin{document}
+
+\title{Sliding-Mode Trajectory Tracking with LiDAR-Based Obstacle Avoidance for a TurtleBot3}
+
+\author{\IEEEauthorblockA{Project report: trajectory tracking control of a TurtleBot3 using sliding-mode control}}
+
+\maketitle
+
+\begin{abstract}
+We design, implement and evaluate a trajectory-tracking controller for a TurtleBot3
+differential-drive robot based on sliding-mode control (SMC), together with the reference
+generation, obstacle avoidance and sensor pipeline needed to run it on the physical robot.
+The controller uses the Yang--Kim sliding surfaces with a boundary layer and an added
+integral term, which removes the steady offset that constant wheel slip and yaw-rate bias
+otherwise leave inside the boundary layer. Desired (circle, figure eight, waypoints), random
+and start-to-goal trajectories are time-parameterised under the wheel-speed limits.
+Obstacles detected by the LiDAR are avoided by deforming the reference sideways rather than
+by modifying the control law: a lateral-offset governor keeps the reference a fixed clearance
+from every scan point, never sweeps it across an obstacle, and bounds its slope and
+curvature so the deformed reference stays feasible. A reference clock, a forward safety
+corridor, re-planning and a final pose regulator complete the supervisor. Under 20\,\%
+wheel slip and a 0.25\,rad/s yaw bias, the RMS tracking error is 0.17 and 0.15\,cm, against
+4.35 and 4.54\,cm for a Kanayama controller and about 2\,cm for SMC without the integral
+term. In 100 randomised obstacle scenarios the robot reached the end of its trajectory in 85
+runs and stopped safely in the other 15, with no collision. The ROS~2 package was validated in Gazebo with the stock
+Burger model and is ready for the hardware protocol described here.
+\end{abstract}
+
+\begin{IEEEkeywords}
+sliding-mode control, nonholonomic mobile robot, trajectory tracking, obstacle avoidance,
+TurtleBot3, ROS~2
+\end{IEEEkeywords}
+
+% ---------------------------------------------------------------------------
+\section{Introduction}
+
+Tracking a time-parameterised trajectory with a differential-drive robot is a standard
+problem with a non-standard difficulty: the robot is nonholonomic, so it cannot correct a
+lateral error directly, and its wheels are slow, slip on smooth floors and respond with a
+delay. Sliding-mode control~\cite{utkin1977,slotine1991} is attractive here because it
+rejects matched, bounded disturbances by construction, and kinematic SMC laws for wheeled
+robots are well established~\cite{yang1999,chwa2004}. A tracking controller alone, however,
+does not make a usable robot. It needs references that respect the actuators, a way to start
+from wherever the robot is, a way around obstacles that were not in the plan, and a sensor
+pipeline that tolerates the delays and dead zones of real hardware.
+
+The problem treated here asks for exactly that set: initial and goal positions that vary,
+random and desired trajectories, obstacle avoidance, modelling and formulation, and sensor
+acquisition and feedback, on a TurtleBot3. This report presents a complete stack that
+addresses each item and is packaged as a ROS~2 node for the physical robot:
+
+\begin{itemize}
+\item a sliding-mode tracking law with integral sliding variables and a boundary layer
+  (Section~\ref{sec:smc});
+\item a trajectory generator that time-parameterises desired, random and goal paths under
+  the wheel limits, with connector curves and an in-place alignment phase for arbitrary
+  start poses (Section~\ref{sec:ref});
+\item a lateral-offset reference governor that uses raw LiDAR points to deform the reference
+  around obstacles while keeping it feasible, plus a reference clock, a safety corridor and
+  re-planning (Section~\ref{sec:avoid});
+\item an evaluation in a disturbed Python simulator and in Gazebo, including a comparison
+  with the Kanayama controller~\cite{kanayama1990} and a 100-trial randomised study
+  (Section~\ref{sec:results}).
+\end{itemize}
+
+The same controller code runs in the simulator, in Gazebo and on the robot; only parameters
+change. Hardware experiments follow the protocol of Section~\ref{sec:impl}.
+
+% ---------------------------------------------------------------------------
+\section{System model}\label{sec:model}
+
+\subsection{Kinematics}
+The TurtleBot3 Burger is a differential-drive robot with wheel radius $r = 0.033$\,m and
+wheel separation $L = 0.160$\,m. With pose $\vect{q} = (x, y, \theta)$ and body inputs
+$(v, \omega)$ it obeys the unicycle model
+\begin{equation}
+\dot x = v\cos\theta,\quad \dot y = v\sin\theta,\quad \dot\theta = \omega,
+\label{eq:unicycle}
+\end{equation}
+with wheel rim speeds $v_{l,r} = v \mp \tfrac{L}{2}\omega$. The rolling constraint
+$\dot x\sin\theta - \dot y\cos\theta = 0$ is nonholonomic, so no smooth static feedback can
+stabilise a fixed pose~\cite{brockett1983}; trajectory tracking with a moving reference does
+not suffer from this restriction as long as the reference keeps moving.
+
+\subsection{Actuator constraints}
+The Dynamixel XL430 wheels limit each rim speed to $\bar v_w = 0.22$\,m/s, and the
+manufacturer limits the body rates to $|v| \le 0.22$\,m/s and $|\omega| \le
+2.84$\,rad/s~\cite{tb3manual}. Every command passes through a shaper that (i) scales
+$(v,\omega)$ uniformly by
+\begin{equation}
+\rho = \max\!\Big(1, \tfrac{|v_l|}{\bar v_w}, \tfrac{|v_r|}{\bar v_w},
+\tfrac{|v|}{\bar v}, \tfrac{|\omega|}{\bar\omega}\Big),
+\label{eq:sat}
+\end{equation}
+which preserves the commanded curvature $\omega/v$, and (ii) limits the slew rate to
+0.6\,m/s$^2$ and 4\,rad/s$^2$. Uniform scaling matters: clipping $v$ and $\omega$
+separately changes the arc the robot drives, scaling only slows it down along the same arc.
+
+\subsection{Sensors}
+The robot provides wheel/IMU odometry on \texttt{/odom} (about 30\,Hz) and a 360-beam
+LiDAR on \texttt{/scan} at 5\,Hz with a 0.12--3.5\,m range (LDS-01), mounted 32\,mm
+behind the wheel axis. Odometry closes the tracking loop; the LiDAR feeds obstacle
+avoidance.
+
+% ---------------------------------------------------------------------------
+\section{Reference generation}\label{sec:ref}
+
+\subsection{Paths}
+Every trajectory is first a geometric path, resampled at 1\,cm arc-length spacing:
+\begin{itemize}
+\item \emph{desired}: a circle, a lemniscate of Gerono $(A\sin u, A\sin u\cos u)$
+  (figure eight), or a centripetal Catmull--Rom spline through user waypoints;
+\item \emph{random}: a seeded random walk with step 0.7--1.1\,m and turns bounded by
+  $\pm70^\circ$, kept inside a box and interpolated by a Catmull--Rom spline;
+\item \emph{start-to-goal}: a cubic Hermite curve from the start pose to an arbitrary goal
+  pose $(x_g, y_g, \theta_g)$.
+\end{itemize}
+Closed shapes are given in a fixed frame, so the robot generally starts away from them. A
+Hermite \emph{connector} from the robot's pose to the path start is prepended. If the
+target lies more than $90^\circ$ off the robot's heading, a curve that left along the
+heading would form a tight hairpin; the curve instead leaves along the bearing to the
+target, and the supervisor first turns the robot in place (\emph{align} phase).
+
+\subsection{Time law under the wheel limits}
+With path curvature $\kappa(s)$ and $\omega = \kappa v$, the rim-speed limit becomes a speed
+limit along the path,
+\begin{equation}
+v(s) \le \min\!\Big(v_c,\ \frac{\mu\,\bar v_w}{1 + \tfrac{L}{2}|\kappa(s)|},\
+\frac{\mu\,\bar\omega}{|\kappa(s)|}\Big),
+\label{eq:vlim}
+\end{equation}
+where $v_c$ is the cruise speed and $\mu = 0.75$ reserves a quarter of the wheel authority
+for feedback. A forward and a backward pass impose the tangential acceleration limit
+$a_t = 0.25$\,m/s$^2$ and rest at both ends. Integrating $dt = ds/v$ gives a table of
+$(x_d, y_d, \theta_d, v_d, \omega_d, \dot v_d)$ sampled every 10\,ms.
+
+% ---------------------------------------------------------------------------
+\section{Sliding-mode tracking control}\label{sec:smc}
+
+\subsection{Error dynamics}
+For a reference $(x_r, y_r, \theta_r, v_r, \omega_r)$ that itself satisfies
+\eqref{eq:unicycle}, the error expressed in the robot frame~\cite{kanayama1990},
+\begin{equation}
+\begin{bmatrix} x_e\\ y_e\\ \theta_e\end{bmatrix} =
+\begin{bmatrix} \cos\theta & \sin\theta & 0\\ -\sin\theta & \cos\theta & 0\\ 0&0&1\end{bmatrix}
+\begin{bmatrix} x_r - x\\ y_r - y\\ \theta_r - \theta\end{bmatrix},
+\end{equation}
+evolves as
+\begin{equation}
+\begin{aligned}
+\dot x_e &= \omega y_e - v + v_r\cos\theta_e,\qquad \dot \theta_e = \omega_r - \omega,\\
+\dot y_e &= -\omega x_e + v_r\sin\theta_e.
+\end{aligned}
+\label{eq:errdyn}
+\end{equation}
+
+\subsection{Sliding surfaces and control law}
+Following Yang and Kim~\cite{yang1999}, the longitudinal error is driven to zero directly and
+the heading error is shaped to absorb the lateral one:
+\begin{equation}
+s_1 = x_e,\qquad s_2 = \theta_e + \arctan(k_0 v_r y_e).
+\label{eq:surf}
+\end{equation}
+To remove the offset left by constant disturbances we use integral sliding
+variables~\cite{utkin1996} $\sigma_i = s_i + \lambda_i z_i$ with $\dot z_i = s_i$, and the
+reaching law
+\begin{equation}
+\dot\sigma_i = -Q_i\sigma_i - P_i\,\sat(\sigma_i/\phi_i),\quad i = 1, 2,
+\label{eq:reach}
+\end{equation}
+where $\sat$ is the unit saturation and $\phi_i$ the boundary-layer width. Differentiating
+\eqref{eq:surf} along \eqref{eq:errdyn} and solving \eqref{eq:reach} for the inputs gives
+\begin{align}
+\omega &= \frac{\omega_r + \alpha(\dot v_r y_e + v_r^2\sin\theta_e) + \lambda_2 s_2 + \Phi_2}
+  {1 + \alpha v_r x_e},\label{eq:w}\\
+v &= \omega y_e + v_r\cos\theta_e + \lambda_1 s_1 + \Phi_1,\label{eq:v}
+\end{align}
+where $\Phi_i = Q_i\sigma_i + P_i\sat(\sigma_i/\phi_i)$
+and $\alpha = k_0/(1 + (k_0 v_r y_e)^2)$. The denominator of \eqref{eq:w} is bounded away
+from zero (magnitude at least 0.3) for large negative $x_e$; in normal tracking it stays near one.
+Table~\ref{tab:gains} lists the gains. The integrators are frozen while the shaper
+saturates, while the reference clock is slowed and after completion (anti-windup), and they
+are clamped to $|\lambda_1 z_1| \le 0.15$\,m and $|\lambda_2 z_2| \le 0.4$\,rad.
+
+\begin{table}[t]
+\centering
+\caption{Controller and avoidance parameters (Burger)}
+\label{tab:gains}
+\begin{tabular}{@{}llll@{}}
+\toprule
+$k_0$ & 12 s/m$^2$ & $r_\text{safe}$ & 0.30 m\\
+$Q_1, Q_2$ & 1.2, 2.5 s$^{-1}$ & $r_\text{hard}$ & 0.16 m\\
+$P_1, P_2$ & 0.04 m/s, 0.35 rad/s & $d_\text{max}$ & 0.9 m\\
+$\phi_1, \phi_2$ & 0.03 m, 0.08 rad & look-ahead / behind & 1.5 / 0.35 m\\
+$\lambda_1, \lambda_2$ & 0.6, 0.8 s$^{-1}$ & slope $m$, curvature $c_d$ & 0.5, 3 m$^{-1}$\\
+control rate & 20 Hz & stop / slow distance & 0.22 / 0.45 m\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Stability}
+Let the applied inputs differ from the commanded ones by bounded matched terms (wheel slip,
+bias, unmodelled lag), so that \eqref{eq:reach} becomes
+$\dot\sigma_i = -Q_i\sigma_i - P_i\sat(\sigma_i/\phi_i) + \delta_i$ with $|\delta_i| \le \Delta_i$.
+
+\begin{proposition}
+If $P_i > \Delta_i$, each $\sigma_i$ enters the boundary layer $|\sigma_i| \le \phi_i$ in
+finite time $t_i \le |\sigma_i(0)|/(P_i - \Delta_i)$ and remains there. If $\delta_i$ is
+constant, $s_i \to 0$. On $s_1 = s_2 = 0$, $y_e \to 0$ and $\theta_e \to 0$ whenever $|v_r|$
+stays bounded away from zero.
+\end{proposition}
+
+\begin{proof}[Sketch]
+With $V_i = \sigma_i^2/2$, outside the layer
+$\dot V_i = -Q_i\sigma_i^2 - P_i|\sigma_i| + \sigma_i\delta_i \le -(P_i - \Delta_i)|\sigma_i|$,
+which gives the finite reaching time, and $\dot V_i < 0$ on the layer boundary makes the
+layer invariant. Inside it, \eqref{eq:reach} is a stable linear system driven by a constant
+$\delta_i$, so $\sigma_i$ converges to a constant and $\dot\sigma_i \to 0$. Since
+$\dot\sigma_i = \dot s_i + \lambda_i s_i$, this yields $s_i \to 0$. On $s = 0$, $x_e = 0$ and
+$\theta_e = -\arctan(k_0 v_r y_e)$, so by \eqref{eq:errdyn}
+$\dot y_e = -v_r\sin(\arctan(k_0 v_r y_e))$. With $W = y_e^2/2$,
+$\dot W = -k_0 v_r^2 y_e^2/\sqrt{1 + (k_0 v_r y_e)^2} \le 0$, strictly negative for
+$y_e \neq 0$ and $v_r \neq 0$; then $\theta_e \to 0$ follows from $s_2 = 0$.
+\end{proof}
+
+Without the integral ($\lambda_i = 0$), a constant disturbance leaves
+$|\sigma_i| \approx \Delta_i/(Q_i + P_i/\phi_i)$, a steady error of a few centimetres for
+the slip levels of Section~\ref{sec:results}. The boundary layer trades exact sliding for a
+continuous command; with the discontinuous $\operatorname{sign}$ the 20\,Hz loop and the
+wheel lag produce chattering (Section~\ref{sec:chatter}).
+
+% ---------------------------------------------------------------------------
+\section{Obstacle avoidance and supervision}\label{sec:avoid}
+
+The controller is never modified for obstacles. Instead the reference it tracks is deformed,
+so the guarantees of Section~\ref{sec:smc} apply to the deformed reference.
+Fig.~\ref{fig:arch} shows the resulting loop.
+
+\begin{figure}[!t]
+\centering
+\begin{tikzpicture}[font=\scriptsize, >=Stealth,
+  blk/.style={draw=ink2, rounded corners=2pt, fill=soft, align=center,
+    minimum height=8mm, text width=13.5mm, inner sep=1.5pt}]
+\node[blk] (traj)  at (0, 0)    {trajectory\\generator};
+\node[blk] (clock) at (2.25, 0) {reference\\clock $\tau$};
+\node[blk] (gov)   at (4.5, 0)  {lateral-offset\\governor};
+\node[blk] (smc)   at (6.75, 0) {SMC\\(\ref{eq:w})--(\ref{eq:v})};
+\node[blk] (shape) at (6.75, -1.8) {shaper (\ref{eq:sat})\\+ slew limit};
+\node[blk] (safe)  at (4.5, -1.8)  {safety corridor,\\align, regulate};
+\node[blk] (robot) at (2.25, -1.8) {TurtleBot3};
+\node[blk] (lidar) at (0, -1.8)    {scan $\to$\\world points};
+\draw[->] (traj) -- (clock);
+\draw[->] (clock) -- node[above]{$\vect p_d$} (gov);
+\draw[->] (gov) -- node[above]{$\vect p_r$} (smc);
+\draw[->] (smc) -- node[right]{$v,\omega$} (shape);
+\draw[->] (shape) -- (safe);
+\draw[->] (safe) -- (robot);
+\draw[->] (robot) -- (lidar);
+\node[font=\tiny, above] at ($(safe.west)!0.5!(robot.east)$) {\texttt{cmd\_vel}};
+\node[font=\tiny, above] at ($(robot.west)!0.5!(lidar.east)$) {\texttt{scan}};
+\draw[->] (lidar.north) -- ++(0,0.4) -| ([xshift=-3mm]gov.south);
+\draw[->] (robot.north) -- ++(0,0.2) -| ([xshift=-3mm]smc.south);
+\node[font=\tiny, right] at ($(robot.north)+(0,0.2)$) {\texttt{odom}};
+\draw[->, dashed] (smc.north) -- ++(0,0.3) -| (clock.north);
+\node[font=\tiny, above] at ($(gov.north)+(0,0.3)$) {tracking error, blocked flag};
+\end{tikzpicture}
+\caption{Control architecture. The governor deforms the reference using LiDAR points; the
+reference clock slows or stops the desired trajectory when the robot falls behind or the path
+is blocked; the safety corridor acts last, on the command.}
+\label{fig:arch}
+\end{figure}
+
+\subsection{Lateral-offset reference governor}
+Let $\vect p_d(s)$ be the desired path with unit tangent $\vect t$, normal $\vect n$ and
+curvature $\kappa$. The reference is shifted along the normal by a scalar $d$:
+\begin{equation}
+\vect p_r = \vect p_d + d\,\vect n.
+\end{equation}
+LiDAR ranges are projected into the world frame with the current pose and the sensor
+offset, down-sampled on a 4\,cm grid and kept for 4\,s, which covers the sensor's
+dead zone below 0.12\,m. For every point $\vect q$ near the window
+$[s - 0.35, s + 1.5]$\,m, let $\vect p_k$ be the nearest path sample, $l$ and $t$ the lateral
+and tangential coordinates of $\vect q - \vect p_k$, and $a \ge 0$ the arc length of sample
+$k$ ahead of the reference. The offsets that bring the reference closer than $r$ to the point
+are
+\begin{equation}
+B_r(\vect q) = \big(l - h,\ l + h\big),\quad h = \sqrt{r^2 - t^2} - c\,a,
+\label{eq:interval}
+\end{equation}
+with $c = 0$ by default. The offset is chosen in three steps:
+\begin{enumerate}
+\item \emph{Homotopy rule.} $d$ may not cross any interval $B_{r_\text{hard}}$
+  ($r_\text{hard}$ = robot radius + 5\,cm). The reference therefore never sweeps through an
+  obstacle when the preferred side changes, a failure observed in Gazebo before this rule
+  was added.
+\item \emph{Target.} If the current $d$ lies outside every $B_{r_\text{safe}}$, the target
+  $d^\star$ is the value closest to zero in the free gap that contains $d$. If a new obstacle
+  makes $d$ unsafe, $d^\star$ is the nearest safe exit, with hysteresis on the side.
+  Offsets toward the centre of curvature are limited to $d\,\kappa \le 0.7$ over the window,
+  so the offset curve keeps a positive radius.
+\item \emph{Funnel fallback.} If no safe value exists, the selection is repeated with
+  $c = 0.3$ in \eqref{eq:interval}. Points far ahead then constrain the current offset only
+  as much as the slope limit cannot undo before the robot reaches them. If this also fails,
+  the path is declared blocked.
+\end{enumerate}
+$d$ follows $d^\star$ through a profile with
+$|\dot d| \le m\,u$ and $|\ddot d| \le c_d\,u^2$, where $u = \sigma v_d(1 - d\kappa)$ is the
+tangential speed of the offset point. The deformed reference then has
+\begin{equation}
+\theta_r = \theta_d + \operatorname{atan2}(\dot d, u),\quad v_r = \sqrt{u^2 + \dot d^2},
+\end{equation}
+so its heading departs from the path by at most $\arctan m \approx 27^\circ$ and its extra
+curvature stays below $c_d$: it remains a smooth, feasible unicycle trajectory, and $d$
+freezes when the reference stops.
+
+\subsection{Reference clock}
+The desired trajectory is indexed by $\tau$ with $\dot\tau = \sigma \in [0, 1]$, and the
+feed-forward terms are scaled accordingly ($v_r = \sigma v_d$, $\omega_r = \sigma\omega_d$).
+The target value
+\begin{equation}
+\sigma^\star = \operatorname{clip}\!\Big(1 - \frac{(e - e_0)_+}{e_1},\ \sigma_\text{min},\ 1\Big)
+\end{equation}
+slows the reference when the position error $e$ exceeds $e_0 = 0.12$\,m, rather than
+letting it run away while the actuators saturate. It is further capped so that the offset
+reference, which is faster than the nominal one on the outside of a curve, stays within 75\,\%
+of the wheel limit. It is zero while the path is blocked, and $\sigma$ follows
+$\sigma^\star$ with a rate limit of 1\,s$^{-1}$.
+
+\subsection{Safety corridor, re-planning and final regulation}
+Independently of the governor, any LiDAR point inside a corridor of half-width
+$0.135$\,m ahead of the robot caps the forward speed. The cap ramps to zero between
+0.45\,m and 0.22\,m; once it falls below 3\,cm/s the robot turns in place toward the
+(obstacle-free) reference if that lies more than $20^\circ$ off its heading. If the tracking error exceeds 0.4\,m, for instance after the robot is pushed or
+has been stopped, a new connector from the current pose back onto the path 0.5\,m beyond the
+reference replaces the trajectory. When the clock reaches the end, $v_r = 0$ and the tracking
+law can no longer remove lateral error (Proposition~1), so a polar go-to-point
+law~\cite{aicardi1995} followed by an in-place turn regulates the final pose.
+
+% ---------------------------------------------------------------------------
+\section{Implementation and hardware deployment}\label{sec:impl}
+
+\subsection{ROS 2 node}
+The controller, generator, governor and supervisor are plain Python/NumPy modules wrapped
+by one ROS~2 Humble~\cite{macenski2022} node. The node subscribes to \texttt{/odom}
+(reliable) and \texttt{/scan} (best effort), runs the supervisor in a 20\,Hz timer and
+publishes \texttt{/cmd\_vel}. It also publishes the reference and executed paths for
+RViz, exposes \texttt{\textasciitilde/start} and \texttt{\textasciitilde/stop} services, and
+logs every control period to CSV.
+Sensor feedback is guarded: the robot holds still if odometry is older than 0.5\,s or the
+scan older than 1\,s, and the loop skips periods in which the clock has not advanced.
+
+Two details are specific to the physical robot. First, recent Humble releases of the
+TurtleBot3 bringup expect \texttt{TwistStamped} on \texttt{/cmd\_vel}, while Gazebo
+expects \texttt{Twist}; the node reads the subscriber's type and publishes the matching
+message. Second, odometry starts at zero at bringup, so trajectories can be given in the
+robot's start frame (\texttt{relative\_to\_start}) or in a floor frame through a fixed
+\texttt{odom}-to-world transform.
+
+\subsection{Hardware protocol}
+The repository guide walks through the deployment steps:
+\begin{enumerate}
+\item bring up the robot and check the topic rates and the \texttt{cmd\_vel} type;
+\item run the figure eight at 0.08\,m/s without obstacles;
+\item raise the speed, then repeat with circle, random and goal trajectories from different
+  start poses;
+\item place matte obstacles at least 0.2\,m tall on and beside the path;
+\item measure the final pose on the floor, because the logged error is relative to odometry.
+\end{enumerate}
+Each configuration is repeated 3--5 times; the analysis script used for the Gazebo logs
+processes the hardware logs unchanged.
+
+% ---------------------------------------------------------------------------
+\section{Results}\label{sec:results}
+
+\subsection{Set-up}
+The Python simulator integrates the unicycle at 200\,Hz through wheel dynamics with a
+0.08\,s lag, rim-speed saturation, per-wheel slip and additive body-rate disturbances, and a
+one-period command latency. It feeds back the pose with Gaussian noise
+($\sigma$ = 3\,mm, 0.3$^\circ$) and ray-casts a 360-beam LiDAR at 5\,Hz with 1\,cm noise
+against cylinders and walls. Gazebo~\cite{koenig2004} runs the stock Burger model, with its
+diff-drive plugin and ray sensor, in a 6\,m$\times$5\,m arena with four cylinders; the
+\texttt{/clock} rate was raised from the default 10\,Hz to 200\,Hz, which otherwise starved
+the 20\,Hz loop. Disturbances are present only in the Python simulator; Gazebo provides the
+physics, sensor and middleware path. The baseline is the Kanayama law~\cite{kanayama1990}
+$v = v_r\cos\theta_e + k_x x_e$, $\omega = \omega_r + v_r(k_y y_e + k_\theta\sin\theta_e)$
+with $(k_x, k_y, k_\theta) = (1.2, 40, 4)$, tuned for a similar convergence rate.
+
+\subsection{Initial error and nominal tracking}
+Fig.~\ref{fig:init} starts the figure eight with a 0.5\,m position error and a
+$55^\circ$ heading error, with the connector and the align phase disabled. The sliding
+variables reach their boundary layers within 5\,s, and the position error falls below 5\,cm
+after 11.3\,s (Kanayama: 7.5\,s; these gains favour smooth reaching over speed). In steady
+state both controllers track within a few millimetres: the Gazebo runs give 0.20\,cm RMS
+for both SMC and Kanayama after $t = 20$\,s (Fig.~\ref{fig:gz}, right). Gazebo
+and the Python simulator agree on the convergence time to within 0.2\,s. The wheel speeds touch the
+0.22\,m/s limit only during reaching (Fig.~\ref{fig:sw}).
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.49\textwidth]{initial_error.pdf}\hfill
+\includegraphics[width=0.49\textwidth]{sliding_wheels.pdf}
+\caption{Left pair: figure eight from a 0.5\,m, $55^\circ$ initial error (Python simulator):
+path and position error on a log scale. Right pair: SMC sliding variables, with the
+$s_1$ boundary layer shaded, and wheel rim speeds against the 0.22\,m/s limit.}
+\label{fig:init}\label{fig:sw}
+\end{figure*}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.74\textwidth]{gz_trajectories.pdf}\hfill
+\includegraphics[width=0.25\textwidth]{gz_error.pdf}
+\caption{Gazebo (stock TurtleBot3 Burger, ROS~2 node). Left: executed trajectories; right:
+position error from the 0.5\,m offset start, SMC and Kanayama.}
+\label{fig:gz}
+\end{figure*}
+
+\subsection{Robustness to slip and bias}
+Table~\ref{tab:rob} averages ten seeds of the figure eight under four disturbance sets.
+With actuator lag, latency and noise only, all controllers are within 3\,mm RMS. Wheel slip
+and yaw bias are where the designs separate. The Kanayama law, a proportional design,
+degrades to 4.4--5.7\,cm. SMC without the integral term halves that, but settles a few
+centimetres off, inside its boundary layer. With the integral sliding variables the error
+returns to 1.5--3.7\,mm. Fig.~\ref{fig:rob} shows the lateral error under the combined
+disturbance. The price is a busier yaw-rate command: total variation of $\omega$ is 1.2--1.3
+against 0.4--0.5\,rad/s$^2$ for Kanayama.
+
+\begin{table}[t]
+\centering
+\caption{Figure eight under disturbances: RMS / max position error [cm], RMS heading
+error [deg] (Python simulator, 10 seeds)}
+\label{tab:rob}
+\setlength{\tabcolsep}{3.2pt}
+\begin{tabular}{@{}lccc@{}}
+\toprule
+Disturbance & Kanayama & SMC, $\lambda = 0$ & SMC\\
+\midrule
+lag + noise only & 0.28 / 1.60 / 0.7 & 0.14 / 1.37 / 0.3 & 0.15 / 1.27 / 0.3\\
+20\,\% left-wheel slip & 4.35 / 6.18 / 2.4 & 1.89 / 2.22 / 0.5 & \textbf{0.17} / 1.46 / 0.3\\
+bias 0.02\,m/s, 0.25\,rad/s & 4.54 / 5.98 / 2.7 & 2.37 / 3.56 / 0.8 & \textbf{0.15} / 1.27 / 0.3\\
+combined$^\dagger$ & 5.72 / 9.03 / 8.9 & 3.15 / 4.98 / 2.6 & \textbf{0.37} / 1.52 / 2.3\\
+\bottomrule
+\end{tabular}\\[2pt]
+{\footnotesize $^\dagger$15\,\%/5\,\% slip, 0.02\,m/s and 0.2\,rad/s bias, 0.3\,rad/s
+sinusoidal yaw disturbance at 0.3\,Hz.}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{robustness.pdf}
+\caption{Lateral and heading error on the figure eight under the combined disturbance.}
+\label{fig:rob}
+\end{figure}
+
+\subsection{Chattering}\label{sec:chatter}
+Under the combined disturbance, replacing $\sat$ by $\operatorname{sign}$ raises the RMS
+error from 0.35 to 1.28\,cm and the total variation of $\omega$ from 1.20 to
+1.88\,rad/s$^2$ (Fig.~\ref{fig:chat}). With a 20\,Hz loop and a wheel lag of 80\,ms, the
+discontinuous law switches every period. A $\tanh$ layer behaves like $\sat$ (0.40\,cm,
+1.16\,rad/s$^2$).
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.9\columnwidth]{chattering.pdf}
+\caption{Yaw-rate command with and without the boundary layer (6\,s excerpt).}
+\label{fig:chat}
+\end{figure}
+
+\subsection{Obstacle avoidance}
+Fig.~\ref{fig:obs} runs the three trajectory types through the arena with 20\,\% wheel
+slip; Table~\ref{tab:obs} lists the outcomes. On the figure eight, one cylinder sits on the
+path at the top of the right lobe, where the lobe radius (0.37\,m) leaves no room inside, and
+two more lie just outside the lobes. The governor passes all of them on the outside with up to
+0.60\,m offset and keeps at least 0.20\,m between robot body and obstacle surface. The
+detours, and the clock slowing on the outside of curves, lengthen the run from 73.5\,s to
+97.3\,s. The random and goal trajectories need 0.34 and 0.41\,m of offset and finish within
+11\,\% of their nominal time. With avoidance disabled the same figure eight relies on the
+safety corridor alone and passes 4\,cm from a cylinder.
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.85\textwidth]{obstacles_sim.pdf}
+\caption{Obstacle avoidance in the Python simulator with 20\,\% wheel slip. Grey discs are
+obstacles, dotted circles their outline grown by the robot radius; the dashed orange line is
+the deformed reference the SMC tracks.}
+\label{fig:obs}
+\end{figure*}
+
+\begin{table}[t]
+\centering
+\caption{Obstacle scenarios: Python (20\,\% slip) and Gazebo (nominal)}
+\label{tab:obs}
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+& \multicolumn{2}{c}{Python} & \multicolumn{2}{c}{Gazebo}\\
+\cmidrule(lr){2-3}\cmidrule(l){4-5}
+Scenario & body clear. & time / nominal & RMS err. & centre--point\\
+\midrule
+figure eight & 0.20 m & 97.3 / 73.5 s & 0.40 cm & 0.27 m\\
+random & 0.22 m & 40.6 / 38.3 s & 0.23 cm & 0.30 m\\
+start to goal & 0.20 m & 40.1 / 36.3 s & 0.21 cm & 0.30 m\\
+figure eight, no avoid. & 0.04 m & 99.5 / 73.5 s & 24.3 cm & 0.13 m\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Randomised scenarios}
+One hundred trials alternate goal and random trajectories. Each draws a random start pose
+(any heading), a random goal or random-walk seed, 3--6 cylinders of radius 0.08--0.2\,m
+placed with at least 0.75\,m between surfaces, per-wheel slip up to 15\,\% and a yaw bias up
+to 0.15\,rad/s. A trial succeeds if the robot ends within 10\,cm of the end of its trajectory
+without touching anything. 85 trials succeeded and none collided. Of the other 15, 11
+stopped because the governor found no admissible offset within $\pm0.9$\,m of the path. In the
+remaining 4 the robot stalled in the slowdown zone of the safety corridor with the reference
+straight ahead behind an obstacle, until the time limit. Of the 19 trials with at least one
+blocked episode, 8 recovered once the funnel fallback or the moving reference found a way
+past. Over all trials the minimum body clearance had a median of 0.22\,m and a minimum of
+3.5\,cm. In the successful trials the final position error had a median of 1.4\,cm and a
+95th percentile of 2.2\,cm (Fig.~\ref{fig:mc}), and the median run took 2.1\,\% longer than
+its nominal time.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{monte_carlo.pdf}
+\caption{100 randomised scenarios: minimum body clearance (all trials) and final position
+error (successful trials).}
+\label{fig:mc}
+\end{figure}
+
+\subsection{Gazebo}
+Fig.~\ref{fig:gz} shows the same scenarios in Gazebo, executed by the ROS~2 node with the
+physics, sensor noise and timing of the stock model. Every run completed with no emergency
+stop. Steady-state RMS error stayed between 0.21 and 0.40\,cm. The minimum distance from the
+robot centre to any LiDAR point was 0.30\,m on the random and goal runs and 0.27\,m on the
+figure eight, where the robot lags the offset reference on the tight lobes; the reference
+itself keeps $r_\text{safe} = 0.30$\,m. Without avoidance, the figure eight spent 22\,s
+halted by the corridor and tracked with 24\,cm RMS error. In an earlier version, Gazebo exposed two failures that the simplified simulator had
+missed: the side flip that motivated the homotopy rule, and the coarse simulation clock.
+
+
+
+% ---------------------------------------------------------------------------
+\section{Discussion and limitations}
+
+\emph{Localisation.} The loop is closed on odometry, which drifts. Tracking errors in the
+millimetre range are relative to the odometric pose, and the absolute error on the floor will
+be dominated by drift. The hardware protocol therefore measures the final pose on the floor.
+A LiDAR-based localiser (AMCL or scan matching) can replace \texttt{/odom} without changing
+the controller.
+
+\emph{Reactive avoidance is local.} The governor deforms one path within $\pm0.9$\,m. It
+cannot take a different route around a cluster of obstacles, which caused the 15 safe
+stops in the randomised study. A global planner upstream (for example Nav2 producing waypoints for
+the \texttt{waypoints} trajectory) would remove most of them, and the governor would remain
+as the reactive layer.
+
+\emph{Gazebo is nominal.} The Gazebo runs contain no slip or bias. They validate the
+middleware, timing and sensor path, while the robustness claims rest on the disturbed
+Python simulator and, next, on the hardware runs.
+
+\emph{Gains.} The SMC gains favour a smooth reaching phase; Kanayama converges faster from
+large initial errors with the gains used here. The switching gains $P_i$ must exceed the
+actual disturbance level on the floor, which the hardware runs will measure. The parameters
+are exposed for that tuning.
+
+% ---------------------------------------------------------------------------
+\section{Conclusion}
+
+A sliding-mode tracking controller with integral sliding variables keeps a TurtleBot3 within
+millimetres of its reference under wheel slip and yaw bias that cost a Kanayama controller
+several centimetres. Combined with a reference generator that respects the wheel limits and a
+LiDAR-driven lateral-offset governor that deforms rather than overrides the reference, it
+covers varying start and goal poses, desired and random trajectories and obstacle avoidance
+in one ROS~2 node. That node is validated in Gazebo and ready for the hardware protocol.
+Code, configuration, logs and the scripts that produce every figure are in the repository.
+
+\begin{thebibliography}{10}
+
+\bibitem{utkin1977}
+V.~I. Utkin, ``Variable structure systems with sliding modes,'' \emph{IEEE Trans.
+Autom. Control}, vol.~22, no.~2, pp. 212--222, 1977.
+
+\bibitem{slotine1991}
+J.-J.~E. Slotine and W.~Li, \emph{Applied Nonlinear Control}. Englewood Cliffs, NJ:
+Prentice Hall, 1991.
+
+\bibitem{yang1999}
+J.-M. Yang and J.-H. Kim, ``Sliding mode control for trajectory tracking of nonholonomic
+wheeled mobile robots,'' \emph{IEEE Trans. Robot. Autom.}, vol.~15, no.~3, pp. 578--587,
+1999.
+
+\bibitem{chwa2004}
+D.~Chwa, ``Sliding-mode tracking control of nonholonomic wheeled mobile robots in polar
+coordinates,'' \emph{IEEE Trans. Control Syst. Technol.}, vol.~12, no.~4, pp. 637--644,
+2004.
+
+\bibitem{kanayama1990}
+Y.~Kanayama, Y.~Kimura, F.~Miyazaki, and T.~Noguchi, ``A stable tracking control method for
+an autonomous mobile robot,'' in \emph{Proc. IEEE Int. Conf. Robot. Autom.}, 1990, pp.
+384--389.
+
+\bibitem{utkin1996}
+V.~Utkin and J.~Shi, ``Integral sliding mode in systems operating under uncertainty
+conditions,'' in \emph{Proc. 35th IEEE Conf. Decis. Control}, 1996, pp. 4591--4596.
+
+\bibitem{brockett1983}
+R.~W. Brockett, ``Asymptotic stability and feedback stabilization,'' in
+\emph{Differential Geometric Control Theory}. Boston: Birkh\"auser, 1983, pp. 181--191.
+
+\bibitem{aicardi1995}
+M.~Aicardi, G.~Casalino, A.~Bicchi, and A.~Balestrino, ``Closed loop steering of
+unicycle-like vehicles via Lyapunov techniques,'' \emph{IEEE Robot. Autom. Mag.}, vol.~2,
+no.~1, pp. 27--35, 1995.
+
+\bibitem{macenski2022}
+S.~Macenski, T.~Foote, B.~Gerkey, C.~Lalancette, and W.~Woodall, ``Robot Operating System
+2: Design, architecture, and uses in the wild,'' \emph{Sci. Robot.}, vol.~7, no.~66, 2022.
+
+\bibitem{koenig2004}
+N.~Koenig and A.~Howard, ``Design and use paradigms for Gazebo, an open-source multi-robot
+simulator,'' in \emph{Proc. IEEE/RSJ Int. Conf. Intell. Robots Syst.}, 2004, pp.
+2149--2154.
+
+\bibitem{tb3manual}
+ROBOTIS, ``TurtleBot3 e-Manual: specifications,''
+\url{https://emanual.robotis.com/docs/en/platform/turtlebot3/features/}.
+
+\end{thebibliography}
+
+\end{document}

@@ -1,0 +1,160 @@
+# Running on the physical TurtleBot3
+
+This guide takes the package from the simulator to a TurtleBot3 Burger (Waffle / Waffle Pi work
+the same way; set `TURTLEBOT3_MODEL` accordingly). Everything was prepared and tested in Gazebo
+with the stock Burger model; the steps below are what changes on the real robot.
+
+## 0. What you need
+
+* TurtleBot3 with ROS 2 Humble on the Raspberry Pi (`turtlebot3_bringup`, LDS-01 or LDS-02 LiDAR).
+* A remote PC with Ubuntu 22.04 + ROS 2 Humble on the same network (or run the tracker on the Pi;
+  it only needs `rclpy` and `numpy`).
+* Free floor of about 3 m x 3 m for the default shapes, a few obstacles that are at least as tall
+  as the LiDAR (about 0.2 m above the floor): bins, boxes, cones, cylinders.
+* A tape measure and floor tape to mark the start pose and the goal.
+
+## 1. Network and bringup
+
+On **both** machines:
+
+```bash
+export ROS_DOMAIN_ID=30            # any value, but the same on both machines
+export TURTLEBOT3_MODEL=burger
+```
+
+On the robot:
+
+```bash
+ros2 launch turtlebot3_bringup robot.launch.py
+```
+
+On the remote PC, check the data flow:
+
+```bash
+ros2 topic hz /odom                 # ~ 20-30 Hz
+ros2 topic hz /scan                 # ~ 5 Hz
+ros2 topic info /cmd_vel -v         # note the message type of the subscriber
+```
+
+`/cmd_vel` type: recent Humble releases of `turtlebot3_bringup` set
+`enable_stamped_cmd_vel: true` and expect `geometry_msgs/TwistStamped`; older ones expect
+`geometry_msgs/Twist`. The node detects the type automatically (`cmd_vel_type: auto`). If the
+robot does not move, force it with `-p cmd_vel_type:=twist_stamped` or `twist`.
+
+## 2. Build the package
+
+```bash
+mkdir -p ~/smc_ws/src && cd ~/smc_ws/src
+git clone <this repository> turtlebot3-smc     # colcon finds the package inside it
+cd ~/smc_ws && colcon build --packages-select turtlebot3_smc
+source install/setup.bash
+```
+
+## 3. First motion: no obstacles, low speed
+
+Put the robot on a marked start pose with free space around it. The hardware configuration
+(`config/hardware.yaml`) uses `relative_to_start: true`, so every shape is defined in the robot's
+start frame (x forward, y left) and the figure eight starts at the robot heading forward.
+
+```bash
+ros2 launch turtlebot3_smc robot.launch.py trajectory:=figure8 size:=0.8 cruise_speed:=0.08 avoidance:=false
+ros2 service call /smc_tracker/start std_srvs/srv/Trigger
+```
+
+Stop at any time with `ros2 service call /smc_tracker/stop std_srvs/srv/Trigger` (or Ctrl-C,
+which publishes a zero command on shutdown). Keep the TurtleBot3 power switch within reach.
+
+What to check:
+
+* the robot moves forward first (if it turns the wrong way, check the odometry sign conventions
+  and that only one node publishes `/cmd_vel`);
+* the log line `publishing TwistStamped|Twist on /cmd_vel` matches step 1;
+* the log CSV appears in `~/smc_logs/`.
+
+Then raise `cruise_speed` to 0.12-0.15 m/s.
+
+## 4. Desired, random and goal trajectories
+
+```bash
+# circle of radius 0.8 m that starts at the robot (centre 0.8 m to its left)
+ros2 launch turtlebot3_smc robot.launch.py trajectory:=circle radius:=0.8 cy:=0.8
+# goal 2 m ahead and 0.5 m to the left, arriving with heading 0
+ros2 launch turtlebot3_smc robot.launch.py trajectory:=goal goal_x:=2.0 goal_y:=0.5 goal_yaw:=0.0
+# random smooth trajectory inside [-1.2, 1.2]^2 m around the start (change the seed for another)
+ros2 launch turtlebot3_smc robot.launch.py trajectory:=random seed:=7
+```
+
+Varying initial poses: start the robot anywhere. To place the shapes in a fixed floor frame
+instead of the start frame, write a small YAML file and pass it with `extra_params:=floor.yaml`:
+
+```yaml
+smc_tracker:
+  ros__parameters:
+    relative_to_start: false
+    odom_to_world: [0.40, -0.25, 1.57]   # robot pose in the floor frame at bringup (x, y, yaw)
+```
+
+The connector, or the in-place turn when the trajectory starts behind the robot, then takes the
+robot onto the trajectory from wherever it starts. (Restart the bringup, or measure the pose
+again, before each run: odometry starts at zero when the bringup starts.)
+
+## 5. Obstacles
+
+Enable avoidance (default) and place obstacles on or next to the path:
+
+```bash
+ros2 launch turtlebot3_smc robot.launch.py trajectory:=goal goal_x:=2.5 goal_y:=0.0
+ros2 service call /smc_tracker/start std_srvs/srv/Trigger
+```
+
+A good first test is a single box 1.2 m ahead on the straight line to the goal, then a second one
+offset 0.3 m to the side further on. The reference keeps `avoid.r_safe` = 0.30 m from every
+LiDAR point; the robot (radius 0.105 m) then passes about 0.2 m from the obstacle surface.
+
+Notes for the real LiDAR:
+
+* Points closer than the sensor's minimum range (0.12 m for LDS-01, 0.16 m for LDS-02) are
+  invisible; the 4 s point memory (`scan_memory`) covers that dead zone, which is why moving
+  obstacles leave a short-lived "ghost".
+* Obstacles lower than the scan plane (about 0.17-0.19 m on the Burger) are not seen at all.
+* Black or very shiny surfaces return few points; prefer matte, light-coloured obstacles.
+* If the robot stops in front of a gap that looks wide enough, reduce `avoid.r_safe` to 0.25.
+
+## 6. Measuring performance
+
+The log contains the commanded and measured quantities at the control rate:
+
+```bash
+python3 tools/analyze_logs.py ~/smc_logs/*.csv --figures hw_figures --prefix hw_
+```
+
+The tracking error in the log is measured against odometry, so it does not include odometry drift.
+For the absolute error, mark the final pose of the robot on the floor and measure it against the
+goal (or against the start pose for closed shapes such as the circle and the figure eight).
+Repeat each run 3-5 times and report mean and spread.
+
+## 7. Parameters worth knowing
+
+| Parameter | Default | Effect |
+|---|---|---|
+| `cruise_speed` | 0.12 (hardware) | top speed along the trajectory |
+| `margin` | 0.75 | fraction of the wheel limit the trajectory may use; the rest is control authority |
+| `smc.q1`, `smc.q2` | 1.2, 2.5 | proportional reaching rates; larger = faster but more aggressive |
+| `smc.p1`, `smc.p2` | 0.04, 0.35 | switching gains; must exceed the disturbance bound |
+| `smc.phi1`, `smc.phi2` | 0.03, 0.08 | boundary layers; smaller = tighter but more chattering |
+| `smc.lam1`, `smc.lam2` | 0.6, 0.8 | integral action on the sliding variables (0 disables) |
+| `avoid.r_safe` | 0.30 | clearance of the reference from obstacle points |
+| `stop_distance` / `slow_distance` | 0.22 / 0.45 | forward safety corridor |
+| `e_replan` | 0.40 | tracking error that triggers re-planning back onto the path |
+| `max_linear`, `max_angular` | model limits | lower them for cautious tests |
+
+## 8. Troubleshooting
+
+| Symptom | Likely cause and fix |
+|---|---|
+| Robot does not move, no errors | `/cmd_vel` type mismatch; set `cmd_vel_type` explicitly |
+| `odometry stale, holding` | network latency or clock skew; check `ros2 topic hz /odom`, use NTP/chrony on both machines |
+| `scan stale, holding` | LiDAR driver not running, or `scan_timeout` too strict for the network |
+| Robot oscillates on straight lines | wheel slip on a smooth floor; increase `smc.phi2` to 0.12 or reduce `smc.q2` |
+| Robot stops in front of every obstacle | `avoid.r_safe` too large for the space, or obstacles closer together than 2 r_safe |
+| Final position off by several cm | odometry drift; measure on the floor (section 6) and reduce speed |
