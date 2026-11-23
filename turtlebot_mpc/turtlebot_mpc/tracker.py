@@ -216,7 +216,13 @@ class Tracker:
             cap = frac * self.lim.max_linear
             if v_cmd > 0.0:
                 v_cmd = min(v_cmd, cap)
-        if emergency or cap < 0.03:
+        if ref["blocked"] and (emergency or cap < 0.03 or abs(v_cmd) < 0.02):
+            # path closed and the robot (almost) stopped: hold still until a re-plan.
+            # Turning on the spot here only rocks the robot (the command latency makes the
+            # in-place turn oscillate), and with unequal wheel slip the rocking walks it
+            # into the obstacle it is stopped in front of.
+            v_cmd, w_raw = 0.0, 0.0
+        elif emergency or cap < 0.03:
             # (almost) stopped by the corridor: turn toward the obstacle-free reference
             bearing = wrap_angle(math.atan2(ref["y"] - pose[1], ref["x"] - pose[0]) - pose[2])
             if abs(bearing) > 0.35:
