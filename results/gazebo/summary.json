@@ -1,0 +1,67 @@
+{
+ "fig8_obstacles": {
+  "duration": 96.55000000000001,
+  "rms_pos": 0.012059354578465714,
+  "max_pos": 0.050373238927033534,
+  "rms_head_deg": 2.384536412634355,
+  "final_pos_err": 0.002980603965641863,
+  "max_offset": 0.59533,
+  "min_lidar_clearance": 0.2972,
+  "saturated_frac": 0.0,
+  "max_wheel": 0.22,
+  "blocked_frac": 0.0,
+  "completed": true
+ },
+ "fig8_obstacles_noavoid": {
+  "duration": 139.15,
+  "rms_pos": 0.6052162928830518,
+  "max_pos": 1.2900459192214824,
+  "rms_head_deg": 38.363506654578764,
+  "final_pos_err": 0.025423217734976036,
+  "max_offset": 0.0,
+  "min_lidar_clearance": 0.13929,
+  "saturated_frac": 0.018242740134028296,
+  "max_wheel": 0.22,
+  "blocked_frac": 0.0,
+  "completed": true
+ },
+ "fig8_offset": {
+  "duration": 64.75,
+  "rms_pos": 0.004761377716440976,
+  "max_pos": 0.04375385354457367,
+  "rms_head_deg": 0.367612805639282,
+  "final_pos_err": 0.0030037643050013097,
+  "max_offset": 0.0,
+  "min_lidar_clearance": NaN,
+  "saturated_frac": 0.0,
+  "max_wheel": 0.22,
+  "blocked_frac": 0.0,
+  "completed": true
+ },
+ "goal_obstacles": {
+  "duration": 38.2,
+  "rms_pos": 0.006265741681539124,
+  "max_pos": 0.030390103652340475,
+  "rms_head_deg": 2.274186875788865,
+  "final_pos_err": 0.011818468597918973,
+  "max_offset": 0.42635,
+  "min_lidar_clearance": 0.30021,
+  "saturated_frac": 0.0,
+  "max_wheel": 0.21999,
+  "blocked_frac": 0.0,
+  "completed": true
+ },
+ "random_obstacles": {
+  "duration": 39.9,
+  "rms_pos": 0.005032255708389619,
+  "max_pos": 0.03534972842894261,
+  "rms_head_deg": 2.0814038572383082,
+  "final_pos_err": 0.003629490322345538,
+  "max_offset": 0.35629,
+  "min_lidar_clearance": 0.28208,
+  "saturated_frac": 0.0,
+  "max_wheel": 0.22,
+  "blocked_frac": 0.0,
+  "completed": true
+ }
+}
