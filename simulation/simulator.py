@@ -79,8 +79,8 @@ def arena(half_x=3.0, half_y=2.5):
 class Disturbance:
     slip_left: float = 0.0       # fraction of left wheel speed lost
     slip_right: float = 0.0
-    v_bias: float = 0.0          # additive body velocity [m/s]
-    w_bias: float = 0.0          # additive yaw rate [rad/s]
+    v_bias: float = 0.0          # additive body velocity while the wheels turn [m/s]
+    w_bias: float = 0.0          # additive yaw rate while the wheels turn [rad/s]
     w_amp: float = 0.0           # sinusoidal yaw-rate disturbance amplitude
     w_freq: float = 0.5          # its frequency [Hz]
     lag: float = 0.08            # wheel-speed time constant [s]
@@ -155,9 +155,13 @@ def simulate(traj, start_pose, controller, tracker_params=None, world: World = N
             wl = max(-lim.max_wheel_speed, min(lim.max_wheel_speed, wl))
             wr = max(-lim.max_wheel_speed, min(lim.max_wheel_speed, wr))
             gl, gr = wl * (1 - dist.slip_left), wr * (1 - dist.slip_right)
-            vb = 0.5 * (gl + gr) + dist.v_bias
-            wb = dist.w_gain * (gr - gl) / lim.wheel_separation + dist.w_bias \
-                + dist.w_amp * math.sin(2 * math.pi * dist.w_freq * t)
+            # bias and oscillating disturbances act through the wheels: they fade out
+            # when both wheels stand still (a stopped robot does not creep), full
+            # strength above 2 cm/s of wheel speed
+            moving = min(1.0, max(abs(wl), abs(wr)) / 0.02)
+            vb = 0.5 * (gl + gr) + moving * dist.v_bias
+            wb = dist.w_gain * (gr - gl) / lim.wheel_separation + moving * (
+                dist.w_bias + dist.w_amp * math.sin(2 * math.pi * dist.w_freq * t))
             pose = unicycle_step(pose, vb, wb, h)
             t += h
     keys = rows[0].keys()
