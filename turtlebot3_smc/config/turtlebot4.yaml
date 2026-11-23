@@ -17,5 +17,10 @@ smc_tracker:
     stop_distance: 0.30
     slow_distance: 0.55
     avoid.r_safe: 0.38          # radius 0.175 m -> passes about 0.2 m from obstacle surfaces
+    # The Create 3 applies /cmd_vel about 0.2 s late (measured: 4 control periods vs 1 in
+    # Gazebo). With the Burger heading gains (q2 2.5, p2 0.35) that delay drove a slow lateral
+    # drift on the first hardware run (5.4 cm RMS); softer heading gains are stable with it.
+    smc.q2: 1.2
+    smc.p2: 0.15
     # The Create 3 limits driving backwards (safety_override: none); keep runs forward-only.
     cruise_speed: 0.12

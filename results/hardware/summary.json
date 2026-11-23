@@ -1,0 +1,28 @@
+{
+ "tb4_fig8_slow": {
+  "duration": 64.74969983100891,
+  "rms_pos": 0.05428055345346914,
+  "max_pos": 0.11392375432718148,
+  "rms_head_deg": 9.166313471268934,
+  "final_pos_err": 0.04856395474011564,
+  "max_offset": 0.0,
+  "min_lidar_clearance": 0.41115,
+  "saturated_frac": 0.04243827160493827,
+  "max_wheel": 0.306,
+  "blocked_frac": 0.0,
+  "completed": true
+ },
+ "tb4_fig8_slow_softgains": {
+  "duration": 61.34750008583069,
+  "rms_pos": 0.0066371234192544315,
+  "max_pos": 0.012389822436177202,
+  "rms_head_deg": 0.5933514545081467,
+  "final_pos_err": 0.009775172632746697,
+  "max_offset": 0.0,
+  "min_lidar_clearance": 0.55317,
+  "saturated_frac": 0.0,
+  "max_wheel": 0.14589,
+  "blocked_frac": 0.0,
+  "completed": true
+ }
+}
