@@ -180,24 +180,29 @@ def exp_disturbances(out, seeds):
                                    seed=sd)[0], 5.0) for sd in range(seeds)]
             table[dn][vn] = {k: float(np.mean([m[k] for m in ms])) for k in ms[0]}
     out["disturbances"] = table
+    plot_disturbances(tr, variants)
 
-    fig, axs = plt.subplots(1, 3, figsize=(7.0, 2.1))
+
+def plot_disturbances(tr, variants):
+    fig, axs = plt.subplots(1, 3, figsize=(7.1, 2.2))
     for vn, c, ls in (("MPC without observer", C2, "--"), ("MPC", C1, "-")):
         d, _ = simulate(tr, (0.0, 0.0, math.pi / 4), variants[vn](), TrackerParams(),
                         dist=DIST["bias"], seed=1)
         m = d["phase"] == 1
-        axs[0].plot(d["t"][m], 100 * d["ye"][m], color=c, ls=ls, label=vn)
-        axs[1].plot(d["t"][m], np.degrees(d["the"][m]), color=c, ls=ls, label=vn)
+        axs[0].plot(d["t"][m], 100 * d["ye"][m], color=c, ls=ls, lw=1.0, label=vn)
+        axs[1].plot(d["t"][m], np.degrees(d["the"][m]), color=c, ls=ls, lw=1.0, label=vn)
         if vn == "MPC":
-            axs[2].plot(d["t"][m], d["d_w"][m], color=C1, label=r"estimate $\hat d_\omega$")
+            axs[2].plot(d["t"][m], d["d_w"][m], color=C1, lw=1.2)
             axs[2].axhline(DIST["bias"].w_bias, color=INK2, ls=":", lw=0.8)
-            axs[2].text(1, DIST["bias"].w_bias + 0.01, "true yaw bias", color=INK2, fontsize=7)
+            axs[2].text(62, DIST["bias"].w_bias - 0.02, "true yaw bias", color=INK2, fontsize=7,
+                        ha="right", va="top")
     axs[0].set_ylabel(r"lateral error $y_e$ [cm]")
     axs[1].set_ylabel(r"heading error $\theta_e$ [deg]")
-    axs[2].set_ylabel(r"yaw-rate disturbance [rad/s]")
+    axs[2].set_ylabel(r"estimate $\hat d_\omega$ [rad/s]")
     for ax in axs:
         ax.set_xlabel("time [s]")
     axs[0].legend(loc="lower left", ncol=2, bbox_to_anchor=(0, 1.0))
+    fig.subplots_adjust(wspace=0.55)
     save(fig, "disturbances")
 
 
@@ -254,15 +259,22 @@ def exp_horizon(out):
                   "ms_median": float(np.median(d["qp_ms"][m])),
                   "iter_median": float(np.median(d["qp_iter"][m]))}
     out["horizon"] = res
-    fig, ax = plt.subplots(figsize=(3.45, 2.0))
-    ns = sorted(res)
-    ax.plot([n * 0.1 for n in ns], [100 * res[n]["rms_pos"] for n in ns], "o-", ms=3, color=C1)
-    ax.set_xlabel("prediction horizon [s]")
-    ax.set_ylabel("RMS position error [cm]", color=C1)
-    ax2 = ax.twinx()
-    ax2.plot([n * 0.1 for n in ns], [res[n]["ms_median"] for n in ns], "s--", ms=3, color=C2)
-    ax2.set_ylabel("median solve time [ms]", color=C2)
-    ax2.grid(False)
+    plot_horizon(res)
+
+
+def plot_horizon(res):
+    """Tracking error and solve time against the horizon: two panels, one scale each."""
+    ns = sorted(res, key=int)
+    hs = [int(n) * 0.1 for n in ns]
+    fig, axs = plt.subplots(1, 2, figsize=(7.0, 1.9))
+    axs[0].plot(hs, [100 * res[n]["rms_pos"] for n in ns], "o-", ms=4, color=C1)
+    axs[0].set_ylabel("RMS position error [cm]")
+    axs[0].set_ylim(0, None)
+    axs[1].plot(hs, [res[n]["ms_median"] for n in ns], "o-", ms=4, color=C1)
+    axs[1].set_ylabel("median QP solve time [ms]")
+    axs[1].set_ylim(0, None)
+    for ax in axs:
+        ax.set_xlabel("prediction horizon [s]")
     save(fig, "horizon")
 
 

@@ -1,0 +1,724 @@
+\documentclass[conference]{IEEEtran}
+\IEEEoverridecommandlockouts
+
+\usepackage[T1]{fontenc}
+\usepackage{amsmath,amssymb,amsthm}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{xcolor}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,fit,calc}
+\usepackage{cite}
+\usepackage[hidelinks]{hyperref}
+
+\graphicspath{{../figures/}}
+\definecolor{c1}{HTML}{2A78D6}
+\definecolor{c2}{HTML}{EB6834}
+\definecolor{ink2}{HTML}{52514E}
+\definecolor{soft}{HTML}{F4F3EF}
+\newcommand{\vect}[1]{\mathbf{#1}}
+\newcommand{\clip}{\operatorname{clip}}
+\newtheorem{proposition}{Proposition}
+
+\begin{document}
+
+\title{Model Predictive Trajectory Tracking with LiDAR-Based Obstacle Avoidance for a TurtleBot}
+
+\author{\IEEEauthorblockA{AR521 Control of Robotic Systems --- Problem 5: trajectory tracking control of a Turtlebot using model predictive control}}
+
+\maketitle
+
+\begin{abstract}
+We design, implement and evaluate a model predictive controller (MPC) for trajectory tracking
+with a differential-drive TurtleBot, together with the reference generation, obstacle
+avoidance and sensor pipeline needed to run it on a physical robot. The controller linearises
+the unicycle along the reference and solves, every 50\,ms, a quadratic program over a 1.5\,s
+horizon with the wheel-speed, yaw-rate, acceleration and minimum-speed limits as hard
+constraints. Two additions make it work on real hardware: the prediction starts from the pose
+the robot will have once the commands already sent take effect, which compensates the 0.2\,s
+command latency measured on the iRobot Create~3 base, and an offset-free disturbance observer
+removes the steady error caused by wheel slip, bias and yaw-gain mismatch. The QP is solved
+by a dense ADMM written in NumPy in a median of 8\,ms on the robot's Raspberry~Pi~4.
+Obstacles detected by the LiDAR are avoided by deforming the reference sideways; the MPC
+preview follows the predicted deformation over its horizon. In simulation the observer
+lowers the error under 20\,\% wheel slip from 1.56 to 0.13\,cm RMS, the delay model keeps the
+error at 0.30\,cm with 0.3\,s of latency where the plain MPC reaches 10.7\,cm, the actuator
+limits are never exceeded, and 92 of 100 randomised obstacle scenarios reach the goal with no
+collision. On a TurtleBot~4 Lite, 13 runs covering desired, random and start-to-goal
+trajectories from varying start poses and three obstacle layouts track with 0.15--0.41\,cm
+RMS (2.7\,cm while swerving around a box on a figure eight), keeping about 0.2\,m from every
+obstacle.
+\end{abstract}
+
+\begin{IEEEkeywords}
+model predictive control, nonholonomic mobile robot, trajectory tracking, obstacle avoidance,
+time delay, TurtleBot, ROS~2
+\end{IEEEkeywords}
+
+% ---------------------------------------------------------------------------
+\section{Introduction}
+
+Tracking a time-parameterised trajectory with a differential-drive robot looks simple and is
+not: the robot is nonholonomic, so it cannot correct a lateral error directly; its wheels are
+speed- and acceleration-limited; and on real hardware the commands act late and the wheels
+slip. Model predictive control~\cite{mayne2000,rawlings2017} addresses the first two points
+naturally. It plans the inputs over a horizon with the model, so it steers early to remove a
+lateral error, and it treats the actuator limits as constraints rather than clipping the
+command afterwards. Linearised (LTV) MPC for wheeled robots is well
+established~\cite{kuhne2004,klancar2007}. The third point is where a controller that works in
+simulation fails on the robot, and it shapes most of the design decisions reported here.
+
+The problem asks for initial and goal positions that vary, random and desired trajectories,
+obstacle avoidance, modelling and formulation, and sensor acquisition and feedback, on a
+Turtlebot. This report presents a complete stack that addresses each item, packaged as a
+ROS~2 node that runs on the robot:
+\begin{itemize}
+\item an LTV-MPC tracking controller with hard input constraints, latency compensation, an
+  offset-free disturbance observer and an embedded QP solver (Section~\ref{sec:mpc});
+\item a trajectory generator for desired, random and goal paths under the wheel limits, with
+  connector curves and an in-place turn for arbitrary start poses (Section~\ref{sec:ref});
+\item LiDAR-based avoidance by deformation of the reference, whose predicted evolution is fed
+  to the MPC preview, plus a supervisor with a reference clock, a safety corridor and
+  re-planning (Section~\ref{sec:avoid});
+\item an evaluation in a disturbed Python simulator, in Gazebo, and on a TurtleBot~4 Lite
+  (Section~\ref{sec:results}).
+\end{itemize}
+The same controller code runs in all three; only parameters change.
+
+% ---------------------------------------------------------------------------
+\section{System model}\label{sec:model}
+
+\subsection{Kinematics}
+With pose $\vect q = (x, y, \theta)$ and body inputs $\vect u = (v, \omega)$ a
+differential-drive robot obeys the unicycle model
+\begin{equation}
+\dot x = v\cos\theta,\quad \dot y = v\sin\theta,\quad \dot\theta = \omega,
+\label{eq:unicycle}
+\end{equation}
+with wheel rim speeds $v_{l,r} = v \mp \tfrac{L}{2}\omega$ for wheel separation $L$. The
+rolling constraint $\dot x\sin\theta - \dot y\cos\theta = 0$ is nonholonomic, so no smooth
+static feedback stabilises a fixed pose~\cite{brockett1983}; tracking a moving reference does
+not suffer from this restriction as long as the reference keeps moving.
+
+\subsection{Robots and actuator constraints}
+Two robots are used (Table~\ref{tab:robots}). Gazebo runs the stock TurtleBot3
+Burger~\cite{tb3manual}; the experiments run on a TurtleBot~4 Lite, an iRobot Create~3 base
+with an RPLIDAR~A1 and a Raspberry~Pi~4 running ROS~2 Humble~\cite{create3}. Each wheel is
+limited to $\bar v_w$, the body rates to $\bar v$ and $\bar\omega$, and the accelerations to
+$a_v$ and $a_\omega$. The constraints of the controller are written directly in these terms.
+
+\begin{table*}[t]
+\centering
+\caption{Robots and their limits}
+\label{tab:robots}
+\small
+\setlength{\tabcolsep}{8pt}
+\begin{tabular}{@{}lll@{}}
+\toprule
+ & TurtleBot3 Burger (Gazebo) & TurtleBot 4 Lite (robot) \\
+\midrule
+wheel separation $L$ & 0.160 m & 0.233 m \\
+$\bar v_w$, $\bar v$ & 0.22 m/s & 0.306 m/s \\
+$\bar\omega$ & 2.84 rad/s & 1.9 rad/s \\
+$a_v$, $a_\omega$ & 0.6 m/s$^2$, 4 rad/s$^2$ & 0.5 m/s$^2$, 3 rad/s$^2$ \\
+footprint radius & 0.105 m & 0.175 m \\
+LiDAR & LDS, 5 Hz, 0.12--3.5 m & RPLIDAR A1, 7.5 Hz, 0.15--12 m \\
+LiDAR mounting & $-0.032$ m, $0^\circ$ & $-0.04$ m, rotated $+90^\circ$ \\
+odometry & wheel/IMU, 30 Hz & wheel/IMU, 20 Hz \\
+command latency & 1 period & 4 periods (0.2 s, measured) \\
+reverse motion & allowed & refused by the base \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\subsection{Command latency of the Create 3}\label{sec:latency}
+On the first runs of the TurtleBot~4 we cross-correlated the commanded yaw rate with the yaw
+rate reported by odometry. The best alignment is a shift of four 50\,ms control periods
+(0.2\,s); in Gazebo it is one to two periods. The base also turned about 12\,\% faster than
+commanded. A latency of four periods is large relative to the control period and to the time
+constants of the tracking loop: tuned for one period, a feedback law that ignores it becomes
+oscillatory or drifts. Section~\ref{sec:delay} shows this in simulation; the MPC therefore
+models the latency explicitly.
+
+% ---------------------------------------------------------------------------
+\section{Reference generation}\label{sec:ref}
+
+\subsection{Paths}
+Every trajectory is first a geometric path, resampled at 1\,cm arc-length spacing:
+\begin{itemize}
+\item \emph{desired}: a circle, a lemniscate of Gerono $(A\sin u, A\sin u\cos u)$
+  (figure eight), or a centripetal Catmull--Rom spline through waypoints;
+\item \emph{random}: a seeded random walk with steps of 0.7--1.1\,m and turns bounded by
+  $\pm70^\circ$, kept inside a box and interpolated by a Catmull--Rom spline;
+\item \emph{start-to-goal}: a cubic Hermite curve from the start pose to an arbitrary goal
+  pose $(x_g, y_g, \theta_g)$.
+\end{itemize}
+A Hermite \emph{connector} from the robot's pose to the path start is prepended, so the robot
+may start anywhere. If the path starts more than $90^\circ$ off the robot's heading, the
+supervisor first turns the robot in place (\emph{align} phase).
+
+\subsection{Time law under the wheel limits}
+With path curvature $\kappa(s)$ and $\omega = \kappa v$, the wheel limit becomes a speed limit
+along the path,
+\begin{equation}
+v(s) \le \min\!\Big(v_c,\ \frac{\mu\,\bar v_w}{1 + \tfrac{L}{2}|\kappa(s)|},\
+\frac{\mu\,\bar\omega}{|\kappa(s)|}\Big),
+\label{eq:vlim}
+\end{equation}
+where $v_c$ is the cruise speed and $\mu = 0.75$ leaves a quarter of the wheel authority to
+feedback. A forward and a backward pass impose a tangential acceleration of 0.25\,m/s$^2$
+and rest at both ends. Integrating $dt = ds/v$ gives a table of reference states
+$(x_d, y_d, \theta_d, v_d, \omega_d)$ every 10\,ms.
+
+% ---------------------------------------------------------------------------
+\section{Model predictive tracking control}\label{sec:mpc}
+
+\subsection{Prediction model}
+The unicycle~\eqref{eq:unicycle} is discretised with the prediction step $h = 0.1$\,s,
+$\vect q_{k+1} = \vect q_k + h\,(v_k\cos\theta_k,\ v_k\sin\theta_k,\ \omega_k)$, and
+linearised along the reference $(\vect q_{r,k}, \vect u_{r,k})$ supplied by the supervisor
+(Section~\ref{sec:preview}). With $\delta\vect q_k = \vect q_k - \vect q_{r,k}$ and
+$\delta\vect u_k = \vect u_k - \vect u_{r,k}$,
+\begin{equation}
+\delta\vect q_{k+1} = A_k\,\delta\vect q_k + B_k\,\delta\vect u_k,
+\label{eq:ltv}
+\end{equation}
+\begin{equation*}
+A_k = \begin{bmatrix} 1&0&-h v_{r,k}\sin\theta_{r,k}\\ 0&1&h v_{r,k}\cos\theta_{r,k}\\ 0&0&1 \end{bmatrix},\quad
+B_k = \begin{bmatrix} h\cos\theta_{r,k}&0\\ h\sin\theta_{r,k}&0\\ 0&h \end{bmatrix}.
+\end{equation*}
+Because the model is linearised along the reference rather than the current state, it is
+exact on the reference and accurate for the errors of interest (centimetres, a few degrees).
+Stacking~\eqref{eq:ltv} over the horizon $N = 15$ gives
+$\delta\vect Q = S_q\,\delta\vect q_0 + S_u\,\delta\vect U$, where $\delta\vect U\in\mathbb R^{2N}$
+collects the input deviations.
+
+\subsection{Cost}
+Errors are weighted in the frame of the reference, so the along-track, cross-track and heading
+errors get separate weights $W = \operatorname{diag}(q_\parallel, q_\perp, q_\theta)$:
+\begin{equation}
+\begin{aligned}
+J = {}& \sum_{k=1}^{N} \delta\vect q_k^\top R_k^\top W_k R_k\,\delta\vect q_k
+ + \sum_{k=0}^{N-1} \delta\vect u_k^\top R_u\,\delta\vect u_k\\
+ &+ \sum_{k=0}^{N-1} (\vect u_k - \vect u_{k-1})^\top R_\Delta\,(\vect u_k - \vect u_{k-1}),
+\end{aligned}
+\label{eq:cost}
+\end{equation}
+where $R_k$ rotates world errors into the reference frame at step $k$, $W_N = t\,W$ is a
+terminal weight ($t = 4$) and $\vect u_{-1}$ is the last command sent. The input-rate term
+makes the commands smooth; its first term ties the plan to the command already acting.
+Table~\ref{tab:mpc} lists the values.
+
+\subsection{Constraints}
+On the absolute inputs $\vect u_k = \vect u_{r,k} + \delta\vect u_k$, for every step of the horizon,
+\begin{equation}
+\begin{aligned}
+&|v_k \mp \tfrac{L}{2}\omega_k| \le \bar v_w,\quad |\omega_k| \le \bar\omega,\quad
+v_\text{min} \le v_k \le \bar v,\\
+&|v_k - v_{k-1}| \le a_v h_k,\quad |\omega_k - \omega_{k-1}| \le a_\omega h_k,
+\end{aligned}
+\label{eq:cons}
+\end{equation}
+with $h_0 = T_s = 0.05$\,s for the first step (relative to the last command) and $h_k = h$
+after it. On the TurtleBot~4, $v_\text{min} = 0$ because the Create~3 refuses to reverse more
+than a few centimetres.
+
+\begin{proposition}
+The QP~\eqref{eq:cost}--\eqref{eq:cons} is feasible at every step if the last command
+satisfies the limits.
+\end{proposition}
+\begin{proof}
+The constraints involve the inputs only. The sequence $\vect u_k = \vect u_{-1}$ for all $k$
+satisfies the wheel, rate and speed limits because $\vect u_{-1}$ does, and has zero
+increments, so it satisfies the acceleration limits.
+\end{proof}
+The commands that leave the controller are always within the limits, so the outer shaper that
+scales and slew-limits the command (and remains in the loop as a safeguard) never has to
+intervene in tracking (Section~\ref{sec:cons}).
+
+\subsection{Latency compensation}
+A command sent at step $j$ acts on the wheels from step $j + D$ on ($D = 1$ in simulation and
+Gazebo, $D = 4$ on the TurtleBot~4). At step $j$ the commands $\vect u_{j-D}, \dots, \vect u_{j-1}$
+are therefore already committed. The controller keeps them, integrates the measured pose
+through them with the nonlinear model~\eqref{eq:unicycle} to obtain $\hat{\vect q}_{j+D}$, and
+solves the MPC problem from that state against the reference sampled from time $t + D T_s$ on.
+This is a predictor of the Smith type~\cite{smith1957} built into the MPC prediction; it needs
+only $D$, which is measured from a log (Section~\ref{sec:latency}).
+
+\subsection{Offset-free disturbance observer}
+Wheel slip, a velocity or yaw-rate bias and the 12\,\% yaw-gain error of the Create~3 all act
+as an offset on the inputs. Without a disturbance model the MPC tracks with a steady error
+under such an offset~\cite{pannocchia2003,maeder2009}. We estimate an input disturbance
+$\hat{\vect d} = (\hat d_v, \hat d_\omega)$ from the one-step prediction error: the pose
+predicted from the previous measurement with the command that acted, plus $\hat{\vect d}$, is
+compared with the new measurement, and the along-track and heading residuals $e_\parallel$,
+$e_\theta$ update
+\begin{equation}
+\hat d_v \leftarrow \hat d_v + \gamma\,\frac{e_\parallel}{T_s},\qquad
+\hat d_\omega \leftarrow \hat d_\omega + \gamma\,\frac{e_\theta}{T_s},
+\end{equation}
+with $\gamma = 0.04$ (time constant 1.2\,s) and clamps of 0.08\,m/s and 0.5\,rad/s. The MPC
+then plans the effective input $\vect u + \hat{\vect d}$: the prediction uses it, and the
+constraints~\eqref{eq:cons} apply to the command $\vect u = \vect u_\text{eff} - \hat{\vect d}$.
+
+\subsection{QP solution on the robot}
+The condensed problem has 30 variables and 90 inequality rows. It is solved by a dense
+implementation of the OSQP iteration~\cite{stellato2020}, an ADMM~\cite{boyd2011} scheme, in
+NumPy: rows scaled to unit norm, step size $\rho$ adapted to balance primal and dual residuals
+(the KKT matrix is re-inverted only when $\rho$ changes by more than $5\times$), over-relaxation
+$\alpha = 1.6$, and a warm start from the previous solution shifted by one step. The first input
+is finally projected exactly onto its own constraint set (a box intersected with the wheel
+diamond, by Dykstra's algorithm) so that an iteration limit can never produce an infeasible
+command. No solver package is needed on the robot.
+
+\begin{table*}[t]
+\centering
+\caption{MPC and supervisor parameters}
+\label{tab:mpc}
+\small
+\setlength{\tabcolsep}{8pt}
+\begin{tabular}{@{}llll@{}}
+\toprule
+$T_s$, $h$, $N$ & 0.05 s, 0.1 s, 15 & $r_\text{safe}$ (Burger / TB4) & 0.30 / 0.38 m\\
+$q_\parallel, q_\perp, q_\theta$ & 80, 200, 3 & $r_\text{hard}$ & 0.16 m\\
+terminal weight $t$ & 4 & $d_\text{max}$ & 0.9 m\\
+$R_u$ & diag(1, 0.05) & look-ahead / behind & 1.5 / 0.35 m\\
+$R_\Delta$ & diag(20, 0.6) & stop / slow (Burger) & 0.22 / 0.45 m\\
+$D$ (sim, Gazebo / TB4) & 1 / 4 & stop / slow (TB4) & 0.30 / 0.55 m\\
+observer $\gamma$ & 0.04 & re-plan: error / blocked & 0.4 m / 4 s\\
+ADMM $\rho_0$, $\alpha$, tol. & 1, 1.6, $10^{-4}$ & min.\ in-place turn rate & 0.3 rad/s\\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+% ---------------------------------------------------------------------------
+\section{Obstacle avoidance and supervision}\label{sec:avoid}
+
+The MPC is never modified for obstacles; the reference it tracks is deformed instead.
+Fig.~\ref{fig:arch} shows the loop.
+
+\begin{figure}[!t]
+\centering
+\begin{tikzpicture}[font=\scriptsize, >=Stealth,
+  blk/.style={draw=ink2, rounded corners=2pt, fill=soft, align=center,
+    minimum height=8mm, text width=13.5mm, inner sep=1.5pt}]
+\node[blk] (traj)  at (0, 0)    {trajectory\\generator};
+\node[blk] (clock) at (2.25, 0) {reference\\clock $\tau$};
+\node[blk] (gov)   at (4.5, 0)  {lateral-offset\\governor};
+\node[blk] (mpc)   at (6.75, 0) {MPC + delay\\+ observer};
+\node[blk] (shape) at (6.75, -1.8) {shaper\\(safeguard)};
+\node[blk] (safe)  at (4.5, -1.8)  {safety corridor,\\align, regulate};
+\node[blk] (robot) at (2.25, -1.8) {robot};
+\node[blk] (lidar) at (0, -1.8)    {scan $\to$\\world points};
+\draw[->] (traj) -- (clock);
+\draw[->] (clock) -- node[above]{$\vect p_d$} (gov);
+\draw[->] (gov) -- node[above]{preview} (mpc);
+\draw[->] (mpc) -- node[right]{$v,\omega$} (shape);
+\draw[->] (shape) -- (safe);
+\draw[->] (safe) -- (robot);
+\draw[->] (robot) -- (lidar);
+\node[font=\tiny, above] at ($(safe.west)!0.5!(robot.east)$) {\texttt{cmd\_vel}};
+\node[font=\tiny, above] at ($(robot.west)!0.5!(lidar.east)$) {\texttt{scan}};
+\draw[->] (lidar.north) -- ++(0,0.4) -| ([xshift=-3mm]gov.south);
+\draw[->] (robot.north) -- ++(0,0.2) -| ([xshift=-3mm]mpc.south);
+\node[font=\tiny, right] at ($(robot.north)+(0,0.2)$) {\texttt{odom}};
+\draw[->, dashed] (mpc.north) -- ++(0,0.3) -| (clock.north);
+\node[font=\tiny, above] at ($(gov.north)+(0,0.3)$) {tracking error, blocked flag};
+\end{tikzpicture}
+\caption{Control architecture. The governor deforms the reference using LiDAR points and
+predicts the deformation over the MPC horizon; the reference clock slows or stops the
+trajectory when the robot falls behind or the path is blocked; the safety corridor acts last,
+on the command.}
+\label{fig:arch}
+\end{figure}
+
+\subsection{Lateral-offset reference governor}
+Let $\vect p_d(s)$ be the desired path with unit normal $\vect n$ and curvature $\kappa$. The
+reference is shifted along the normal by a scalar $d$, $\vect p_r = \vect p_d + d\,\vect n$.
+LiDAR ranges are projected into the world frame with the current pose and the sensor mounting
+(including the $90^\circ$ rotation on the TurtleBot~4), returns closer than 0.22\,m to the base
+centre (the robot's own standoffs) are discarded, and the points are down-sampled on a 4\,cm
+grid and kept for 4\,s, which covers the sensor's minimum range. For every point near the
+window $[s - 0.35, s + 1.5]$\,m with lateral and tangential coordinates $(l, t)$ relative to
+its nearest path sample, the offsets $(l - h, l + h)$ with $h = \sqrt{r^2 - t^2}$ bring the
+reference closer than $r$ to the point. The target offset $d^\star$ is the value closest to
+zero in the free gap containing the current $d$ (clearance $r_\text{safe}$); $d$ may never
+cross an obstacle's interval of radius $r_\text{hard}$, so the reference is never swept
+through an obstacle when the preferred side changes; offsets toward the centre of curvature
+are limited to $d\kappa \le 0.7$; if no free value exists the path is declared blocked.
+$d$ follows $d^\star$ through a profile with $|\dot d| \le m\,u$ and $|\ddot d| \le c_d\,u^2$
+($m = 0.5$, $c_d = 3$\,m$^{-1}$), where $u$ is the tangential speed of the offset point, so the
+deformed reference
+$\theta_r = \theta_d + \operatorname{atan2}(\dot d, u)$, $v_r = \sqrt{u^2 + \dot d^2}$ remains a
+smooth unicycle trajectory.
+
+\subsection{Reference preview for the MPC}\label{sec:preview}
+The MPC needs the reference over its horizon, not only at the current instant. The supervisor
+samples the desired trajectory at the clock times the horizon will reach and applies the offset
+$d$ predicted by running the governor's own profile toward its current target over the
+horizon. A first version held $d$ at its current value; the MPC then lagged every manoeuvre,
+with 7.5\,cm RMS error in Gazebo while the offset was changing. With the predicted profile
+the obstacle scenarios track at 0.5--1.2\,cm RMS (Section~\ref{sec:gazebo}).
+
+\subsection{Reference clock}
+The trajectory is indexed by $\tau$ with $\dot\tau = \sigma \in [0, 1]$, and the feed-forward
+terms are scaled by $\sigma$. The target
+$\sigma^\star = \clip\big(1 - (e - e_0)_+/e_1, \sigma_\text{min}, 1\big)$ slows the reference
+when the position error $e$ exceeds $e_0 = 0.12$\,m. It is further capped so the offset
+reference, faster than the nominal one on the outside of a curve, stays within 75\,\% of the
+wheel limit, and it is zero while the path is blocked; $\sigma$ follows $\sigma^\star$ at
+1\,s$^{-1}$.
+
+\subsection{Safety corridor, re-planning and final regulation}
+Independently of the governor, LiDAR points in a corridor ahead of the robot cap the forward
+speed (to zero at the stop distance); once stopped, the robot turns in place toward the
+reference. A new connector from the current pose back onto the path replaces the trajectory
+when the tracking error exceeds 0.4\,m or when the reference has been blocked for 4\,s; the
+second condition matters for MPC, which tracks a stopped reference so precisely that the error
+test alone never fires. The in-place turn uses a minimum rate of 0.3\,rad/s, because a purely
+proportional turn stalls at $\omega_\text{bias}/k$ under a yaw bias. At the end of the
+trajectory $v_r = 0$ and a polar go-to-point law~\cite{aicardi1995} followed by an in-place
+turn regulates the final pose.
+
+% ---------------------------------------------------------------------------
+\section{Implementation}\label{sec:impl}
+
+The controller, generator, governor and supervisor are Python/NumPy modules wrapped by one
+ROS~2 Humble~\cite{macenski2022} node. It subscribes to odometry (reliable) and the scan (best
+effort), runs at 20\,Hz, publishes \texttt{cmd\_vel} (\texttt{Twist} or \texttt{TwistStamped},
+detected from the subscriber), exposes start and stop services and logs every period to CSV.
+It holds the robot still if odometry is older than 0.5\,s or the scan older than 1\,s, and on
+SIGINT or SIGTERM it publishes a zero command \emph{before} shutting the ROS context down; with
+the default Humble signal handling the final command was silently dropped.
+
+On the TurtleBot~4 the node runs on the robot's Raspberry~Pi~4, which avoids the Wi-Fi in the
+control loop and the Fast DDS discovery-server configuration of the robot for a remote
+computer. Topics are namespaced (\texttt{/robot1/odom}, \texttt{/robot1/scan},
+\texttt{/robot1/cmd\_vel}). Before each run a script projects the planned path and the
+LiDAR points into the start frame and refuses to start if any point lies within 0.35\,m of the
+path, except the boxes placed on purpose, which must be seen where they were placed. It aborts
+on a tracking error above 15\,cm or an emergency stop.
+
+% ---------------------------------------------------------------------------
+\section{Results}\label{sec:results}
+
+\subsection{Set-up}
+The Python simulator integrates the unicycle at 200\,Hz through wheel dynamics with a
+first-order lag, rim-speed saturation, per-wheel slip, velocity and yaw-rate biases that act
+through the wheels (they vanish when the wheels stop), a sinusoidal yaw disturbance and a
+configurable command latency. It feeds back the pose with Gaussian noise (3\,mm, 0.3$^\circ$)
+and ray-casts a 360-beam LiDAR at 5\,Hz against cylinders and walls. Gazebo~\cite{koenig2004}
+runs the stock Burger model in a 6\,m$\times$5\,m arena with four cylinders, with the
+\texttt{/clock} rate raised to 200\,Hz. Unless stated, the Burger limits and $D = 1$ are used.
+
+\subsection{Initial error and constraint handling}\label{sec:cons}
+Started 25\,cm and $100^\circ$ off the figure eight (connector and align phase disabled), the
+robot is within 5\,cm of the reference after 5.0\,s and within 1\,cm after 5.7\,s, and then
+tracks with 0.12\,cm RMS (Fig.~\ref{fig:init}). During the transient both wheels run at the
+0.22\,m/s limit and never beyond (Fig.~\ref{fig:inputs}). With a deliberately aggressive
+reference that uses 90\,\% of the wheel limit, started off the path under 20\,\% slip, one wheel
+is at its limit 31\,\% of the time; the raw MPC output never violates a constraint and the
+outer shaper never has to scale a command. The QP takes a median of 15 ADMM iterations.
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.49\textwidth]{initial_error.pdf}\hfill
+\includegraphics[width=0.49\textwidth]{inputs.pdf}
+\caption{Left pair: figure eight from a 25\,cm, $100^\circ$ initial error (Python simulator):
+path and position error on a log scale. Right pair: wheel rim speeds against the 0.22\,m/s
+limit, and the yaw-rate command of the MPC against the $\pm2.84$\,rad/s limit.}
+\label{fig:init}\label{fig:inputs}
+\end{figure*}
+
+\subsection{Disturbances and the offset-free observer}
+Table~\ref{tab:dist} averages ten seeds of the figure eight. Without disturbances the observer
+costs nothing measurable. Under wheel slip or a bias the MPC without observer settles
+1.6--1.7\,cm off the path; with the observer the error returns to 0.13\,cm, and the estimate
+converges to the true yaw bias within about 3\,s (Fig.~\ref{fig:dist}). The combined case adds a
+0.3\,Hz yaw-rate oscillation of $\pm0.3$\,rad/s, which the deliberately slow observer follows
+only partly (0.79\,cm).
+
+\begin{table}[t]
+\centering
+\caption{Figure eight under disturbances: RMS / max position error [cm] (Python simulator,
+10 seeds)}
+\label{tab:dist}
+\begin{tabular}{@{}lcc@{}}
+\toprule
+Disturbance & MPC, no observer & MPC \\
+\midrule
+none (lag, latency, noise) & 0.10 / 0.40 & 0.13 / 0.38 \\
+left wheel slip 20\,\% & 1.56 / 2.12 & \textbf{0.13} / 0.57 \\
+bias 2\,cm/s, 0.25\,rad/s & 1.67 / 2.01 & \textbf{0.13} / 0.38 \\
+combined + 0.3\,Hz yaw oscillation & 2.07 / 3.37 & \textbf{0.79} / 1.34 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.8\textwidth]{disturbances.pdf}
+\caption{Figure eight with a 2\,cm/s and 0.25\,rad/s bias: lateral and heading error with and
+without the observer, and the observer's yaw-rate estimate.}
+\label{fig:dist}
+\end{figure*}
+
+\subsection{Command latency}\label{sec:delay}
+Fig.~\ref{fig:delay} runs the TurtleBot~4 figure eight of the hardware experiments with 1 to 6
+periods of latency and the measured 12\,\% yaw gain. Without the delay model the error grows
+from 0.16\,cm to 0.98\,cm at 0.25\,s and 10.7\,cm at 0.3\,s, where the loop is close to
+instability. With the delay model it stays between 0.16 and 0.30\,cm over the whole range.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.9\columnwidth]{delay.pdf}
+\caption{RMS error on the TurtleBot~4 figure eight against the command latency (Python
+simulator, 5 seeds). The Create~3 latency is marked.}
+\label{fig:delay}
+\end{figure}
+
+\subsection{Prediction horizon and computation}
+With the combined disturbance, a 0.5\,s horizon gives 0.98\,cm RMS and slower convergence
+(9.6\,s to 5\,cm); from 1\,s on the error is 0.79\,cm and does not improve further, while the
+solve time keeps growing linearly (Fig.~\ref{fig:horizon}). The 1.5\,s horizon leaves margin
+for the latency and the offset changes of the avoidance layer. On a laptop the QP takes a
+median of 1.2\,ms (99th percentile 1.9\,ms); on the Raspberry~Pi~4 of the robot, a median of
+8.3\,ms, 99th percentile 10.4\,ms and a maximum of 30\,ms, all within the 50\,ms period.
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.8\textwidth]{horizon.pdf}
+\caption{Prediction horizon: RMS error under the combined disturbance (left) and median solve
+time on a laptop (right).}
+\label{fig:horizon}
+\end{figure*}
+
+\subsection{Obstacle avoidance and randomised scenarios}
+In the three arena scenarios of Fig.~\ref{fig:obs} (figure eight, random trajectory, start to
+goal, under 20\,\% slip) the robot completes the trajectory with a minimum body clearance of
+0.19--0.21\,m and a final error of 0.2--1.3\,cm. Without the avoidance layer the same figure
+eight passes 4.9\,cm from an obstacle.
+
+The randomised study draws 100 scenarios: a random start pose, either a random goal pose or a
+random trajectory, 3--6 random cylinders, and random slip and bias. The robot reached the end of
+its trajectory in 92 trials (median final error 0.5\,cm, 95th percentile 0.7\,cm) and stopped
+safely in the other 8, where the obstacles closed the path for the local avoidance layer; there
+was no collision, and the smallest body clearance in any trial was 4.8\,cm. A first version of
+the study had one contact, which turned out to be the simulator letting a bias move the robot
+while its wheels were stopped; with the disturbances acting through the wheels the contact
+disappears.
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.85\textwidth]{obstacles_sim.pdf}
+\caption{Obstacle avoidance in the Python simulator under 20\,\% wheel slip. Grey: obstacles;
+dotted: obstacle inflated by the robot radius.}
+\label{fig:obs}
+\end{figure*}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{monte_carlo.pdf}
+\caption{100 randomised scenarios: minimum body clearance (all trials) and final position
+error (successful trials).}
+\label{fig:mc}
+\end{figure}
+
+\subsection{Gazebo}\label{sec:gazebo}
+Table~\ref{tab:gz} summarises the ROS~2 node in Gazebo. All scenarios complete; with obstacles
+the error is 0.50--1.21\,cm RMS and the nearest LiDAR point stays 0.28--0.30\,m from the robot
+centre (Fig.~\ref{fig:gz}). Without the avoidance layer the figure eight passes 0.14\,m from
+obstacle points, is halted by the emergency corridor and tracks with 60\,cm RMS error.
+
+\begin{table}[t]
+\centering
+\caption{Gazebo (Burger): RMS / max position error [cm], final error [cm], closest LiDAR
+point [m]}
+\label{tab:gz}
+\begin{tabular}{@{}lccc@{}}
+\toprule
+Scenario & error & final & LiDAR \\
+\midrule
+figure eight, offset start & 0.48 / 4.38 & 0.30 & -- \\
+figure eight, obstacles & 1.21 / 5.04 & 0.30 & 0.30 \\
+random trajectory, obstacles & 0.50 / 3.53 & 0.36 & 0.28 \\
+start to goal, obstacles & 0.63 / 3.04 & 1.18 & 0.30 \\
+figure eight, no avoidance & 60.5 / 129 & 2.54 & 0.14 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.74\textwidth]{gz_trajectories.pdf}\hfill
+\includegraphics[width=0.25\textwidth]{gz_error.pdf}
+\caption{Gazebo (stock TurtleBot3 Burger, ROS~2 node). Left: executed trajectories; right:
+position error from the offset start.}
+\label{fig:gz}
+\end{figure*}
+
+\subsection{TurtleBot 4 Lite}\label{sec:hw}
+The hardware runs (Table~\ref{tab:hw}, Figs.~\ref{fig:hw} and~\ref{fig:hwerr}) cover every item of the problem. Each
+run starts where the previous one ended, so the start poses vary; the goal runs place the goal
+ahead, behind the robot (it first turns $165^\circ$ in place), to the side and behind-left, each
+with a different final heading. The obstacles are PC-case boxes (32\,cm wide, about 45\,cm
+tall) placed on and beside the line. The errors are relative to odometry, which does not see
+wheel drift; we did not measure the final poses on the floor.
+
+All runs without obstacles track with 0.15--0.38\,cm RMS and at most 1.45\,cm, from 0.08 to
+0.15\,m/s. Around one and two boxes on a straight line (O1, O2) the robot swerved by
+0.50--0.54\,m, passed about 0.20\,m from the box surfaces, which is the design clearance
+$r_\text{safe}$ minus the robot radius, with no emergency stop, and tracked with 0.31 and
+0.41\,cm RMS. In O3 a box sits on a curve of the figure eight just after the start. The robot
+swerved 0.62\,m with 0.21\,m clearance and completed the loop, but the error reached 8.4\,cm:
+as the box comes into view during the turn, the governor keeps raising its target offset
+(from 0.13 to 0.62\,m over 5\,s), and the preview, which extrapolates toward the current target,
+cuts slightly inside until the offset settles. The simulator reproduces this run with the
+measured latency and yaw gain (2.4\,cm RMS, 8.5\,cm max), which also validates the simulator.
+
+\begin{table}[t]
+\centering
+\caption{TurtleBot 4 Lite runs: RMS / max error [cm], final error [cm] (against odometry)}
+\label{tab:hw}
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}lcc@{}}
+\toprule
+Run & error & final \\
+\midrule
+figure eight, 0.08 / 0.12 / 0.15 m/s & 0.25--0.38 / 0.63--1.20 & 0.4--1.0 \\
+circle, radius 0.6 m & 0.31 / 0.56 & 0.5 \\
+random trajectory, seeds 7 and 3 & 0.21 / 0.66--0.67 & 0.6--0.7 \\
+goal ahead-left / behind & 0.15 / 0.69,\ 0.20 / 0.90 & 0.6, 0.8 \\
+goal to the side / behind-left & 0.24 / 0.64,\ 0.38 / 1.45 & 0.5, 1.4 \\
+O1: one box on the line & 0.31 / 0.94 & 0.6 \\
+O2: two boxes & 0.41 / 1.32 & 0.4 \\
+O3: figure eight, box on the path & 2.73 / 8.37 & 0.8 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.9\textwidth]{hw_trajectories.pdf}
+\caption{TurtleBot~4 Lite: trajectories in the robot's start frame (odometry); boxes as placed
+and confirmed by the LiDAR.}
+\label{fig:hw}
+\end{figure*}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.95\columnwidth]{hw_errors.pdf}
+\caption{TurtleBot~4 Lite: RMS and maximum position error of every run.}
+\label{fig:hwerr}
+\end{figure}
+
+% ---------------------------------------------------------------------------
+\section{Discussion and limitations}
+
+\emph{What the hardware changed.} The controller that tracks within millimetres in simulation
+needed two additions to work on the robot: the latency model and the disturbance observer. The
+latency was not in any specification; it was found by cross-correlating a log. Treating it in
+the prediction, rather than detuning the feedback, kept the tracking at the simulated level.
+
+\emph{Reactive avoidance.} The governor sees only what the LiDAR sees now. When an obstacle comes
+into view gradually, its target keeps moving and the tracking error grows while it does
+(O3; 7.7\,cm maximum in the simulated figure eight with obstacles). A layout that closes the
+path stops the robot safely instead of finding a way round (8 of 100 randomised trials); a
+global planner would be needed for that. In the simulator, a box placed next to the crossing of
+the figure eight, where the path passes it twice, reduced the clearance to 6--13\,cm instead of
+the design 20\,cm.
+
+\emph{Sensing.} The LiDAR scans one plane about 0.19\,m above the floor. Objects that are lower,
+thin, or overhang the robot (a chair seat) are not seen; in one unplanned contact during the
+experiments the robot touched a chair whose legs it did not detect as an obstacle on its path.
+The observer was tuned slow (1.2\,s) so it does not amplify odometry noise, at the cost of
+following oscillating disturbances only partly.
+
+\emph{Theory.} The MPC has no terminal constraint, so the classical closed-loop stability
+guarantees of~\cite{mayne2000} do not apply directly; recursive feasibility holds
+(Proposition~1), and stability is supported by the terminal weight, the horizon study and the
+experiments rather than by proof.
+
+% ---------------------------------------------------------------------------
+\section{Conclusion}
+
+An LTV-MPC with hard actuator constraints, latency compensation and an offset-free disturbance
+observer, combined with LiDAR-based reference deformation and a supervisor, tracks desired,
+random and start-to-goal trajectories from arbitrary start poses and avoids obstacles. It runs
+on the robot's own computer in under 10\,ms per step, never commands beyond the actuator limits,
+and tracked at 0.15--0.41\,cm RMS on a TurtleBot~4 Lite outside avoidance manoeuvres, keeping the
+designed 0.2\,m from every obstacle. Code, logs and the scripts that produce every number in
+this report are in the project repository.
+
+% ---------------------------------------------------------------------------
+\begin{thebibliography}{20}
+
+\bibitem{mayne2000}
+D.~Q. Mayne, J.~B. Rawlings, C.~V. Rao, and P.~O.~M. Scokaert, ``Constrained model
+predictive control: Stability and optimality,'' \emph{Automatica}, vol.~36, no.~6,
+pp. 789--814, 2000.
+
+\bibitem{rawlings2017}
+J.~B. Rawlings, D.~Q. Mayne, and M.~M. Diehl, \emph{Model Predictive Control: Theory,
+Computation, and Design}, 2nd~ed. Madison, WI: Nob Hill Publishing, 2017.
+
+\bibitem{kuhne2004}
+F.~K\"uhne, W.~F. Lages, and J.~M. Gomes~da~Silva~Jr., ``Model predictive control of a mobile
+robot using linearization,'' in \emph{Proc. Mechatronics and Robotics}, 2004, pp. 525--530.
+
+\bibitem{klancar2007}
+G.~Klan\v{c}ar and I.~\v{S}krjanc, ``Tracking-error model-based predictive control for mobile
+robots in real time,'' \emph{Robot. Auton. Syst.}, vol.~55, no.~6, pp. 460--469, 2007.
+
+\bibitem{brockett1983}
+R.~W. Brockett, ``Asymptotic stability and feedback stabilization,'' in
+\emph{Differential Geometric Control Theory}. Boston: Birkh\"auser, 1983, pp. 181--191.
+
+\bibitem{tb3manual}
+ROBOTIS, ``TurtleBot3 e-Manual: specifications,''
+\url{https://emanual.robotis.com/docs/en/platform/turtlebot3/features/}.
+
+\bibitem{create3}
+iRobot and Clearpath Robotics, ``Create~3 and TurtleBot~4 documentation,''
+\url{https://iroboteducation.github.io/create3_docs/},
+\url{https://turtlebot.github.io/turtlebot4-user-manual/}.
+
+\bibitem{smith1957}
+O.~J.~M. Smith, ``Closer control of loops with dead time,'' \emph{Chem. Eng. Prog.}, vol.~53,
+no.~5, pp. 217--219, 1957.
+
+\bibitem{pannocchia2003}
+G.~Pannocchia and J.~B. Rawlings, ``Disturbance models for offset-free model-predictive
+control,'' \emph{AIChE J.}, vol.~49, no.~2, pp. 426--437, 2003.
+
+\bibitem{maeder2009}
+U.~Maeder, F.~Borrelli, and M.~Morari, ``Linear offset-free model predictive control,''
+\emph{Automatica}, vol.~45, no.~10, pp. 2214--2222, 2009.
+
+\bibitem{stellato2020}
+B.~Stellato, G.~Banjac, P.~Goulart, A.~Bemporad, and S.~Boyd, ``OSQP: An operator splitting
+solver for quadratic programs,'' \emph{Math. Prog. Comp.}, vol.~12, pp. 637--672, 2020.
+
+\bibitem{boyd2011}
+S.~Boyd, N.~Parikh, E.~Chu, B.~Peleato, and J.~Eckstein, ``Distributed optimization and
+statistical learning via the alternating direction method of multipliers,'' \emph{Found.
+Trends Mach. Learn.}, vol.~3, no.~1, pp. 1--122, 2011.
+
+\bibitem{aicardi1995}
+M.~Aicardi, G.~Casalino, A.~Bicchi, and A.~Balestrino, ``Closed loop steering of
+unicycle-like vehicles via Lyapunov techniques,'' \emph{IEEE Robot. Autom. Mag.}, vol.~2,
+no.~1, pp. 27--35, 1995.
+
+\bibitem{macenski2022}
+S.~Macenski, T.~Foote, B.~Gerkey, C.~Lalancette, and W.~Woodall, ``Robot Operating System
+2: Design, architecture, and uses in the wild,'' \emph{Sci. Robot.}, vol.~7, no.~66, 2022.
+
+\bibitem{koenig2004}
+N.~Koenig and A.~Howard, ``Design and use paradigms for Gazebo, an open-source multi-robot
+simulator,'' in \emph{Proc. IEEE/RSJ Int. Conf. Intell. Robots Syst.}, 2004, pp.
+2149--2154.
+
+\end{thebibliography}
+
+\end{document}

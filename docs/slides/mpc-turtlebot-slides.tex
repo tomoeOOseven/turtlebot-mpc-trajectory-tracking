@@ -1,0 +1,370 @@
+\documentclass[aspectratio=169,11pt,t]{beamer}
+
+\usepackage[default]{sourcesanspro}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,calc}
+
+\graphicspath{{../figures/}}
+
+% ----- a plain, light theme -------------------------------------------------
+\definecolor{ink}{HTML}{0B0B0B}
+\definecolor{ink2}{HTML}{52514E}
+\definecolor{rule}{HTML}{E4E3DF}
+\definecolor{c1}{HTML}{2A78D6}
+\definecolor{c2}{HTML}{EB6834}
+\definecolor{good}{HTML}{1BAF7A}
+\definecolor{soft}{HTML}{F4F3EF}
+
+\setbeamertemplate{navigation symbols}{}
+\setbeamercolor{normal text}{fg=ink,bg=white}
+\setbeamercolor{structure}{fg=c1}
+\setbeamercolor{frametitle}{fg=ink}
+\setbeamercolor{title}{fg=ink}
+\setbeamercolor{itemize item}{fg=c1}
+\setbeamercolor{itemize subitem}{fg=ink2}
+\setbeamerfont{frametitle}{size=\Large,series=\bfseries}
+\setbeamertemplate{itemize item}{\raisebox{0.15em}{\rule{0.42em}{0.42em}}}
+\setbeamertemplate{itemize subitem}{--}
+\setlength{\leftmargini}{1.1em}
+\setbeamertemplate{frametitle}{%
+  \vspace*{0.9em}%
+  \hspace*{-0.1em}\insertframetitle\par
+  \vspace*{0.25em}%
+  {\color{c1}\rule{2.2em}{2.2pt}}%
+  \vspace*{0.1em}%
+}
+\setbeamertemplate{footline}{%
+  \hspace*{1.0em}{\scriptsize\color{ink2}MPC trajectory tracking for the TurtleBot}%
+  \hfill{\scriptsize\color{ink2}\insertframenumber}\hspace*{1.0em}\vspace*{0.7em}%
+}
+\setbeamersize{text margin left=1.1em, text margin right=1.1em}
+
+\newcommand{\vect}[1]{\mathbf{#1}}
+\newcommand{\muted}[1]{{\color{ink2}#1}}
+\newcommand{\bignum}[3]{\begin{minipage}[t]{#1}\centering{\fontsize{26}{28}\selectfont\bfseries\color{#3}#2}\end{minipage}}
+
+\begin{document}
+
+% ---------------------------------------------------------------------------
+\begin{frame}[plain]
+\vspace*{4.2em}
+{\fontsize{26}{30}\selectfont\bfseries Model predictive trajectory tracking\\[0.15em]with LiDAR obstacle avoidance\par}
+\vspace{0.6em}
+{\color{c1}\rule{3em}{2.5pt}}\par
+\vspace{0.8em}
+{\large\color{ink2} TurtleBot 4 Lite \,·\, ROS 2 Humble \,·\, simulation, Gazebo and hardware\par}
+\vspace{2.2em}
+{\small\color{ink2} AR521 Control of Robotic Systems --- Problem 5: trajectory tracking control of a Turtlebot using MPC\par}
+\end{frame}
+
+% ---------------------------------------------------------------------------
+\begin{frame}{The task, and where each part is answered}
+\vspace{0.3em}
+\small
+\renewcommand{\arraystretch}{1.25}
+\begin{tabular}{@{}p{0.31\textwidth}p{0.64\textwidth}@{}}
+\toprule
+\textbf{Requirement} & \textbf{What the stack does}\\
+\midrule
+Initial and goal positions vary & connector curve or in-place turn from any start; goal at any $(x, y, \theta)$; robot runs from 13 different start poses\\
+Random and desired trajectories & circle, figure eight, waypoints; seeded random splines; all timed under the wheel limits\\
+Obstacle avoidance & LiDAR-driven sideways deformation of the reference, predicted over the MPC horizon; safety corridor; re-planning\\
+Modelling and formulation & unicycle LTV-MPC, hard actuator constraints, latency model, offset-free observer, embedded QP solver\\
+Sensor acquisition and feedback & odometry + LiDAR in the loop on the robot's Raspberry Pi; watchdogs; every period logged\\
+\bottomrule
+\end{tabular}
+\end{frame}
+
+% ---------------------------------------------------------------------------
+\begin{frame}{The robot, and what it changed}
+\begin{columns}[T]
+\begin{column}{0.5\textwidth}
+\vspace{0.4em}
+\small
+\begin{tabular}{@{}ll@{}}
+\toprule
+\multicolumn{2}{@{}l}{\textbf{TurtleBot 4 Lite} (iRobot Create 3)}\\
+\midrule
+wheel separation & 0.233 m\\
+wheel / body speed & 0.306 m/s\\
+yaw rate & 1.9 rad/s\\
+LiDAR & RPLIDAR A1, 7.5 Hz\\
+ & \emph{mounted rotated $90^\circ$}\\
+computer & Raspberry Pi 4, ROS 2\\
+reverse motion & \emph{refused by the base}\\
+\bottomrule
+\end{tabular}
+\end{column}
+\begin{column}{0.46\textwidth}
+\vspace{0.4em}
+\textbf{Found in the logs}
+\begin{itemize}
+\item command $\to$ motion: \textbf{0.2 s} late (4 control periods; Gazebo 1--2)
+\item base turns about \textbf{12 \%} more than commanded
+\end{itemize}
+\vspace{0.4em}
+A feedback law tuned for one period of latency drifts or oscillates with four.\\[0.4em]
+\muted{$\Rightarrow$ model the latency in the prediction, estimate the input offset}
+\end{column}
+\end{columns}
+\end{frame}
+
+% ---------------------------------------------------------------------------
+\begin{frame}{Architecture}
+\vspace{0.6em}
+\centering
+\begin{tikzpicture}[font=\small, >=Stealth,
+  blk/.style={draw=ink2, rounded corners=3pt, fill=soft, align=center,
+    minimum height=11mm, text width=24mm, inner sep=2pt}]
+\node[blk] (traj)  at (0, 0)    {trajectory\\generator};
+\node[blk] (clock) at (3.8, 0) {reference\\clock $\tau$};
+\node[blk] (gov)   at (7.6, 0)  {lateral-offset\\governor};
+\node[blk, draw=c1, line width=1pt] (mpc) at (11.4, 0) {\textbf{MPC}\\delay + observer};
+\node[blk] (shape) at (11.4, -2.8) {shaper\\(safeguard)};
+\node[blk] (safe)  at (7.6, -2.8)  {safety corridor,\\align, regulate};
+\node[blk] (robot) at (3.8, -2.8) {robot};
+\node[blk] (lidar) at (0, -2.8)    {scan $\to$\\world points};
+\draw[->] (traj) -- (clock);
+\draw[->] (clock) -- (gov);
+\draw[->] (gov) -- node[below, font=\scriptsize]{preview} (mpc);
+\draw[->] (mpc) -- node[right, font=\scriptsize]{$v,\omega$} (shape);
+\draw[->] (shape) -- (safe);
+\draw[->] (safe) -- node[below, font=\scriptsize]{\texttt{cmd\_vel}} (robot);
+\draw[->] (robot) -- node[below, font=\scriptsize]{\texttt{scan}} (lidar);
+\draw[->] (lidar.north) -- ++(0,0.7) -| ([xshift=-5mm]gov.south);
+\draw[->] (robot.north) -- ++(0,0.35) -| ([xshift=5mm]mpc.south);
+\node[font=\scriptsize, right] at ($(robot.north)+(0.1,0.35)$) {\texttt{odom}};
+\end{tikzpicture}
+
+\vspace{1.0em}
+\raggedright
+\muted{One ROS 2 node, 20 Hz, running on the robot's Pi. The same Python modules run in the simulator, Gazebo and on the robot.}
+\end{frame}
+
+% ---------------------------------------------------------------------------
+\begin{frame}{MPC formulation}
+\begin{columns}[T]
+\begin{column}{0.5\textwidth}
+\vspace{0.2em}
+\textbf{Model} \muted{(linearised along the reference, $h = 0.1$ s)}
+\[
+\delta\vect q_{k+1} = A_k\,\delta\vect q_k + B_k\,\delta\vect u_k
+\]
+\[
+A_k = \begin{bmatrix} 1&0&-h v_r\sin\theta_r\\ 0&1&h v_r\cos\theta_r\\ 0&0&1 \end{bmatrix},\
+B_k = \begin{bmatrix} h\cos\theta_r&0\\ h\sin\theta_r&0\\ 0&h \end{bmatrix}
+\]
+\textbf{Cost} over $N = 15$ steps (1.5 s)
+\[
+\textstyle\sum \delta\vect q^\top R^\top W R\,\delta\vect q
++ \sum \delta\vect u^\top R_u\,\delta\vect u
++ \sum \Delta\vect u^\top R_\Delta\,\Delta\vect u
+\]
+\muted{$W$: along-, cross-track, heading weights (80, 200, 3)}
+\end{column}
+\begin{column}{0.47\textwidth}
+\vspace{0.2em}
+\textbf{Hard constraints} \muted{(every step)}
+\[
+\begin{aligned}
+&|v \mp \tfrac{L}{2}\omega| \le \bar v_w,\quad |\omega| \le \bar\omega,\quad v_\text{min} \le v \le \bar v\\
+&|\Delta v| \le a_v h,\quad |\Delta\omega| \le a_\omega h
+\end{aligned}
+\]
+Always feasible: holding the last command satisfies every constraint.
+
+\vspace{0.6em}
+\textbf{Solver} \muted{(no packages on the robot)}
+\begin{itemize}
+\item condensed QP: 30 variables, 90 rows
+\item dense ADMM (OSQP iteration) in NumPy, adaptive $\rho$, warm start
+\item first input projected exactly onto its limits
+\end{itemize}
+\end{column}
+\end{columns}
+\end{frame}
+
+% ---------------------------------------------------------------------------
+\begin{frame}{Two additions for the real robot}
+\begin{columns}[T]
+\begin{column}{0.48\textwidth}
+\vspace{0.3em}
+\textbf{Latency compensation}
+\begin{itemize}
+\item a command sent at step $j$ acts from $j + D$
+\item the last $D$ commands are already committed: integrate the measured pose through them
+\item solve the MPC from that predicted pose, against the reference $D$ steps ahead
+\end{itemize}
+\muted{$D = 1$ in simulation and Gazebo, $D = 4$ on the Create 3. Needs only $D$, read from a log.}
+\end{column}
+\begin{column}{0.48\textwidth}
+\vspace{0.3em}
+\textbf{Offset-free disturbance observer}
+\begin{itemize}
+\item compare the one-step prediction with the new measurement
+\item along-track and heading residuals $\to$ input offset $\hat{\vect d} = (\hat d_v, \hat d_\omega)$, low-pass 1.2 s
+\item MPC plans the effective input $\vect u + \hat{\vect d}$; constraints stay on $\vect u$
+\end{itemize}
+\muted{Covers slip, bias, and the 12 \% yaw gain of the base.}
+\end{column}
+\end{columns}
+\end{frame}
+
+% ---------------------------------------------------------------------------
+\begin{frame}{Obstacle avoidance: deform the reference, predict the deformation}
+\begin{columns}[T]
+\begin{column}{0.5\textwidth}
+\vspace{0.2em}
+\begin{itemize}
+\item reference shifted along the path normal: $\vect p_r = \vect p_d + d\,\vect n$
+\item $d$ keeps $r_\text{safe}$ from every LiDAR point, never crosses an obstacle, bounded slope and curvature
+\item the MPC preview uses the offset \emph{predicted} over its horizon
+\item reference clock slows or stops the trajectory; safety corridor; re-plan after 0.4 m error or 4 s blocked
+\end{itemize}
+\end{column}
+\begin{column}{0.46\textwidth}
+\vspace{0.4em}
+\textbf{Predicting the offset}\\\muted{(Gazebo, obstacle scenarios)}\\[0.5em]
+\small
+\begin{tabular}{@{}lcc@{}}
+\toprule
+ & $d$ held & $d$ predicted\\
+\midrule
+while $d$ changes & 7.5 cm & \textbf{$<$1 cm}\\
+RMS overall & 4.2--5.9 cm & \textbf{0.5--1.2 cm}\\
+\bottomrule
+\end{tabular}
+\end{column}
+\end{columns}
+\end{frame}
+
+% ---------------------------------------------------------------------------
+\begin{frame}{Simulation: convergence and constraints}
+\vspace{0.2em}
+\centering
+\includegraphics[width=0.49\textwidth]{initial_error.pdf}\hfill
+\includegraphics[width=0.49\textwidth]{inputs.pdf}
+
+\vspace{0.6em}
+\raggedright\small
+From 25 cm and $100^\circ$ off: within 1 cm after \textbf{5.7 s}, then 0.12 cm RMS. Wheels run at the limit during the transient, never beyond.
+With a reference at 90 \% of the wheel limit: wheel at the limit 31 \% of the time, \textbf{zero} constraint violations in the raw MPC output.
+\end{frame}
+
+% ---------------------------------------------------------------------------
+\begin{frame}{Simulation: disturbances and latency}
+\begin{columns}[T]
+\begin{column}{0.5\textwidth}
+\vspace{0.1em}
+\textbf{Observer} \muted{(figure eight, RMS, 10 seeds)}\\[0.3em]
+\small
+\begin{tabular}{@{}lcc@{}}
+\toprule
+ & no observer & MPC\\
+\midrule
+none & 0.10 cm & 0.13 cm\\
+20 \% wheel slip & 1.56 cm & \textbf{0.13 cm}\\
+2 cm/s + 0.25 rad/s bias & 1.67 cm & \textbf{0.13 cm}\\
+combined + oscillation & 2.07 cm & \textbf{0.79 cm}\\
+\bottomrule
+\end{tabular}
+\end{column}
+\begin{column}{0.48\textwidth}
+\vspace{0.1em}
+\textbf{Latency} \muted{(TurtleBot 4 figure eight)}\\[0.2em]
+\includegraphics[width=\textwidth]{delay.pdf}
+\end{column}
+\end{columns}
+\end{frame}
+
+% ---------------------------------------------------------------------------
+\begin{frame}{Simulation: obstacles and 100 random scenarios}
+\vspace{0.1em}
+\centering
+\includegraphics[width=0.66\textwidth]{obstacles_sim.pdf}
+
+\vspace{0.1em}
+\raggedright\small
+\begin{columns}[T]
+\begin{column}{0.33\textwidth}\centering\bignum{\textwidth}{92 / 100}{c1}\\\muted{reached the goal}\end{column}
+\begin{column}{0.33\textwidth}\centering\bignum{\textwidth}{0}{good}\\\muted{collisions}\end{column}
+\begin{column}{0.33\textwidth}\centering\bignum{\textwidth}{0.5 cm}{c1}\\\muted{median final error}\end{column}
+\end{columns}
+\vspace{0.2em}
+\muted{Random start, random goal or trajectory, 3--6 obstacles, random slip and bias. The other 8 stopped safely with the path closed.}
+\end{frame}
+
+% ---------------------------------------------------------------------------
+\begin{frame}{Gazebo (TurtleBot3 Burger, same ROS 2 node)}
+\vspace{0.3em}
+\centering
+\includegraphics[width=0.74\textwidth]{gz_trajectories.pdf}\hfill
+\includegraphics[width=0.24\textwidth]{gz_error.pdf}
+
+\vspace{0.6em}
+\raggedright\small
+All scenarios complete. With obstacles: \textbf{0.50--1.21 cm} RMS, nearest LiDAR point 0.28--0.30 m.
+Without the avoidance layer the figure eight passes 0.14 m from obstacle points and tracks with 60 cm RMS.
+\end{frame}
+
+% ---------------------------------------------------------------------------
+\begin{frame}{TurtleBot 4 Lite: 13 runs}
+\vspace{-0.4em}
+\centering
+\includegraphics[height=0.68\textheight]{hw_trajectories.pdf}
+
+\raggedright\footnotesize
+\muted{Each run starts where the previous one ended. Boxes: PC cases, 32 cm wide, about 45 cm tall, confirmed by the LiDAR before each run.}
+\end{frame}
+
+% ---------------------------------------------------------------------------
+\begin{frame}{TurtleBot 4 Lite: results}
+\begin{columns}[T]
+\begin{column}{0.44\textwidth}
+\vspace{0.2em}
+\includegraphics[width=\textwidth]{hw_errors.pdf}
+\end{column}
+\begin{column}{0.54\textwidth}
+\vspace{0.4em}
+\small
+\begin{itemize}
+\item figure eight 0.08--0.15 m/s, circle, random, 4 goals: \textbf{0.15--0.38 cm} RMS, max 1.45 cm
+\item one and two boxes on the line: 0.31 and 0.41 cm RMS, \textbf{0.20 m} from the boxes, no emergency stop
+\item box on a curve of the figure eight: 0.21 m clearance, loop completed, \textbf{8.4 cm} max while the box comes into view
+\item QP on the Pi: \textbf{8 ms} median, 10 ms p99 (budget 50 ms)
+\end{itemize}
+\muted{Errors against odometry; floor positions were not measured.}
+\end{column}
+\end{columns}
+\end{frame}
+
+% ---------------------------------------------------------------------------
+\begin{frame}{Limitations}
+\begin{itemize}
+\item \textbf{Reactive avoidance.} When an obstacle appears gradually, the target offset keeps moving and the robot cuts inside until it settles (O3: 8.4 cm, reproduced in simulation at 8.5 cm). Closed paths stop the robot safely; a global planner would be needed to go round.
+\item \textbf{One scan plane} at about 0.19 m: low, thin or overhanging objects (a chair seat) are not seen.
+\item \textbf{Slow observer} by choice (1.2 s): oscillating disturbances are only partly removed (0.79 cm).
+\item \textbf{No terminal constraint}: recursive feasibility holds; stability is supported by the terminal weight, the horizon study and the experiments, not by proof.
+\end{itemize}
+\end{frame}
+
+% ---------------------------------------------------------------------------
+\begin{frame}{Conclusion}
+\vspace{0.4em}
+\begin{columns}[T]
+\begin{column}{0.25\textwidth}\centering\bignum{\textwidth}{0.4 cm}{c1}\\\muted{RMS or better on the robot, outside avoidance}\end{column}
+\begin{column}{0.25\textwidth}\centering\bignum{\textwidth}{0.2 m}{good}\\\muted{kept from every obstacle}\end{column}
+\begin{column}{0.25\textwidth}\centering\bignum{\textwidth}{0}{good}\\\muted{actuator-limit violations}\end{column}
+\begin{column}{0.25\textwidth}\centering\bignum{\textwidth}{8 ms}{c1}\\\muted{per step on the robot's Pi}\end{column}
+\end{columns}
+\vspace{1.6em}
+\begin{itemize}
+\item LTV-MPC with hard constraints, latency compensation and an offset-free observer
+\item LiDAR reference deformation, predicted over the horizon; supervisor with clock, corridor and re-planning
+\item same code in simulation, Gazebo and on a TurtleBot 4 Lite; every number reproducible from the repository
+\end{itemize}
+\end{frame}
+
+\end{document}
