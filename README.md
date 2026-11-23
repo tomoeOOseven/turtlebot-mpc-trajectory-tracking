@@ -92,6 +92,25 @@ ros2 service call /mpc_tracker/stop  std_srvs/srv/Trigger                       
 TurtleBot3: start `turtlebot3_bringup` on the robot and use the same commands without
 `robot:=turtlebot4`.
 
+## Demo (TurtleBot 4 Lite)
+
+On the robot, after copying the repository to `~/mpc_ws/src` and building the package once
+(`colcon build --packages-select turtlebot_mpc`), install the wrappers with
+`bash ~/mpc_ws/src/tools/tb4/demo.sh install`. Then:
+
+```bash
+ssh ubuntu@<robot-ip>          # take the robot off the dock BY HAND first
+~/mpc_ws/demo.sh check         # battery, odometry, LiDAR
+~/mpc_ws/demo.sh fix-lidar     # only if odometry or LiDAR is missing
+~/mpc_ws/demo.sh o1            # one box on the line, goal 3 m ahead
+~/mpc_ws/demo.sh fig8          # figure eight, no obstacles
+~/mpc_ws/demo.sh stop          # emergency stop, from a second ssh window
+```
+
+Each run checks that the path is clear (except the boxes placed on purpose) and stops itself
+if the tracking error exceeds 15 cm. Backup without the robot, on any laptop:
+`python simulation/demo_sim.py` (or `--scenario fig8`, `--scenario random`).
+
 ## Trajectories and their parameters
 
 | `trajectory` | Parameters (ROS parameters / launch arguments) |

@@ -1,0 +1,5 @@
+mpc_tracker:
+  ros__parameters:
+    odom_topic: /robot1/odom
+    scan_topic: /robot1/scan
+    cmd_vel_topic: /robot1/cmd_vel
