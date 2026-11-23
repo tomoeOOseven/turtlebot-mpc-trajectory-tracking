@@ -106,8 +106,36 @@ and every MPC weight under `mpc.*` and avoidance setting under `avoid.*` (see `c
 
 ## Results
 
-`python simulation/run_experiments.py` writes every number to `results/sim/metrics.json`;
-Gazebo logs are in `results/gazebo/`. The experiments: convergence from an offset start,
-disturbances with and without the observer, command latency with and without the delay model,
-actuator-constraint satisfaction, prediction horizon, the three obstacle scenarios, and 100
-randomised start/goal/obstacle trials.
+### Simulation (`python simulation/run_experiments.py`, numbers in `results/sim/metrics.json`)
+
+| Experiment | Result |
+|---|---|
+| Offset start (25 cm, 100 deg off) on the figure eight | within 5 cm after 5.0 s, within 1 cm after 5.7 s; then 0.12 cm RMS |
+| Wheel slip 20 % / velocity and yaw bias | 0.13 cm RMS with the disturbance observer (1.56 / 1.67 cm without) |
+| Combined slip, bias and 0.3 Hz yaw disturbance | 0.79 cm RMS (2.07 cm without the observer) |
+| Command latency 0.05 ... 0.30 s (TurtleBot 4) | 0.16 ... 0.30 cm RMS with the delay model; without it 0.98 cm at 0.25 s and 10.7 cm at 0.30 s |
+| Reference at 90 % of the wheel limit | raw MPC output never exceeds a limit (wheels at their limit 31 % of the time) |
+| Horizon 0.5 / 1.0 / 1.5 / 2.0 / 3.0 s | 0.99 / 0.79 / 0.79 / 0.79 / 0.79 cm RMS; solve 1.6 / 2.3 / 2.8 / 3.7 / 4.7 ms |
+| Obstacle scenarios (figure eight, random, goal) | all completed, 0.19-0.21 m minimum body clearance, final error 0.2-1.3 cm |
+| 100 random trials (start, goal or random trajectory, 3-6 obstacles, slip and bias) | 94 succeeded (median final error 0.5 cm); 5 stopped with the path blocked; **1 collision** (trial 47: a 6 mm graze after 7 re-plans in a cluttered spot, under investigation) |
+| QP solve time | median 1.2 ms on a laptop, 8 ms on the robot's Raspberry Pi 4 (budget 50 ms) |
+
+### Gazebo (`results/gazebo/summary.json`)
+
+Obstacle scenarios 0.50-1.21 cm RMS, 0.28-0.30 m minimum LiDAR clearance, final error
+0.3-1.2 cm; the figure eight without avoidance: 60 cm RMS, 0.14 m from obstacle points.
+
+### Physical TurtleBot 4 Lite (`results/hardware/`, error against odometry)
+
+| Run | RMS | max |
+|---|---|---|
+| Figure eight 0.08 m/s | 0.38 cm | 1.20 cm |
+| Figure eight 0.12 m/s | 0.25 cm | 0.63 cm |
+| Figure eight 0.15 m/s | 0.35 cm | 1.05 cm |
+| Circle, radius 0.6 m | 0.31 cm | 0.56 cm |
+| Random trajectory (seed 7) | 0.21 cm | 0.66 cm |
+| Random trajectory (seed 3), pushed by a chair mid-run | 2.62 cm | 18.6 cm, back under 3 cm within 1 s |
+
+The three start-to-goal runs (`tb4_mpc_goal*`) failed: the base reported spinning in place at
+about +1.9 rad/s regardless of the command, with no LiDAR data reaching the tracker. Under
+investigation; they are kept as logged.
