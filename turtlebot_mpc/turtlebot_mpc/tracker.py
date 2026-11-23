@@ -101,19 +101,34 @@ class Tracker:
         return ref
 
     def preview(self, dt: float, d: float):
-        """Reference over the controller's horizon (for MPC): the offset path at the
-        current lateral offset d, advanced by the current clock rate sigma."""
+        """Reference over the controller's horizon (for MPC): the offset path, with the
+        lateral offset following the governor's own profile toward its current target,
+        advanced by the current clock rate sigma."""
         c = self.ctrl
         n, h = c.preview_n, c.preview_dt
-        t = self.tau + self.sigma * (c.preview_offset * dt + h * np.arange(n))
+        lead = c.preview_offset * dt + h * np.arange(n)           # seconds from now
+        t = self.tau + self.sigma * lead
+        rs = [self.traj.sample(float(ti)) for ti in t]
+        v_d = np.array([self.sigma * r["v"] for r in rs])
+        if self.p.avoidance and (abs(self.gov.d) > 1e-4 or abs(self.gov.d_target) > 1e-4
+                                 or abs(self.gov.d_dot) > 1e-4):
+            dk, rk = self.gov.predict(lead, v_d, dt)
+        else:
+            dk, rk = np.full(n, d), np.zeros(n)
         out = {k: np.empty(n) for k in ("x", "y", "th", "v", "w")}
-        for i, ti in enumerate(t):
-            r = self.traj.sample(float(ti))
-            out["x"][i] = r["x"] - d * math.sin(r["th"])
-            out["y"][i] = r["y"] + d * math.cos(r["th"])
-            out["th"][i] = r["th"]
-            out["v"][i] = self.sigma * r["v"] * (1.0 - d * r["kappa"])
+        for i, r in enumerate(rs):
+            u = v_d[i] * (1.0 - dk[i] * r["kappa"])       # tangential speed of the offset point
+            psi = math.atan2(rk[i], u) if (abs(u) > 1e-4 or abs(rk[i]) > 1e-4) else 0.0
+            out["x"][i] = r["x"] - dk[i] * math.sin(r["th"])
+            out["y"][i] = r["y"] + dk[i] * math.cos(r["th"])
+            out["th"][i] = r["th"] + psi
+            out["v"][i] = math.hypot(u, rk[i])
             out["w"][i] = self.sigma * r["w"]
+        # yaw rate of the offset path: path rotation plus the change of psi
+        th = np.unwrap(out["th"])
+        if n > 1:
+            out["w"][:-1] = np.diff(th) / h
+            out["w"][-1] = out["w"][-2]
         return out
 
     def _applied(self, v: float, w: float):

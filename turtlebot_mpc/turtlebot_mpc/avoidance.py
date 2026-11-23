@@ -265,15 +265,7 @@ class LateralOffsetGovernor:
         elif len(soft) == 0 and abs(self.d) < 0.02:
             self.side = 0
 
-        u = abs(v_ref)
-        rate = p.max_slope * u + 1e-3
-        acc = p.max_curvature * u * u + 1e-3
-        err = target - self.d
-        # velocity that still allows stopping at the target with deceleration acc
-        v_des = math.copysign(min(rate, math.sqrt(2.0 * acc * abs(err)), p.gain * abs(err)), err)
-        dv = max(-acc * dt, min(acc * dt, v_des - self.d_dot))
-        d_dot = max(-rate, min(rate, self.d_dot + dv))
-        d_new = self.d + d_dot * dt
+        d_new, d_dot = self._profile_step(self.d, self.d_dot, target, abs(v_ref), dt)
         if d_new > hard_hi or d_new < hard_lo:
             d_new = min(hard_hi, max(hard_lo, d_new))
             d_dot = 0.0
@@ -281,4 +273,33 @@ class LateralOffsetGovernor:
         self.d_dot = d_dot
         self.d_target = target
         self.blocked = blocked
+        self._hard = (hard_lo, hard_hi)
         return self.d, self.d_dot, blocked
+
+    def _profile_step(self, d, d_dot, target, u, dt):
+        """One step of the offset profile: slope <= max_slope u, acceleration
+        <= max_curvature u^2, and a velocity that can still stop at the target."""
+        p = self.p
+        rate = p.max_slope * u + 1e-3
+        acc = p.max_curvature * u * u + 1e-3
+        err = target - d
+        v_des = math.copysign(min(rate, math.sqrt(2.0 * acc * abs(err)), p.gain * abs(err)), err)
+        dv = max(-acc * dt, min(acc * dt, v_des - d_dot))
+        d_dot = max(-rate, min(rate, d_dot + dv))
+        return d + d_dot * dt, d_dot
+
+    def predict(self, times, speeds, dt):
+        """Offset and its rate at future times (s after now), assuming the current
+        target holds: the same profile the governor will follow, for the MPC preview."""
+        lo, hi = getattr(self, "_hard", (-self.p.d_max, self.p.d_max))
+        d, d_dot, t = self.d, self.d_dot, 0.0
+        out_d, out_r = np.empty(len(times)), np.empty(len(times))
+        for i, (ti, ui) in enumerate(zip(times, speeds)):
+            while t < ti - 1e-9:
+                step = min(dt, ti - t)
+                d, d_dot = self._profile_step(d, d_dot, self.d_target, abs(ui), step)
+                if d > hi or d < lo:
+                    d, d_dot = min(hi, max(lo, d)), 0.0
+                t += step
+            out_d[i], out_r[i] = d, d_dot
+        return out_d, out_r
