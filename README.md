@@ -141,8 +141,11 @@ Obstacle scenarios 0.50-1.21 cm RMS, 0.28-0.30 m minimum LiDAR clearance, final 
 | Goal behind-left, arrive facing right | 0.38 cm | 1.45 cm | 1.4 cm |
 | Goal 3.0 m ahead, one box on the line (O1) | 0.31 cm | 0.94 cm | 0.6 cm |
 | Goal 3.4 m ahead, two boxes (O2) | 0.41 cm | 1.32 cm | 0.4 cm |
+| Figure eight, one box on the path (O3) | 2.73 cm | 8.37 cm | 0.8 cm |
 
 Each run started where the previous one ended (varying start poses). First attempts of the goal
 runs were disturbed by the robot being handled during the run and were repeated. Obstacle runs
 (PC-case boxes, 32 cm wide, about 45 cm tall): the robot passed each box about 0.20 m from its
-surface (the design clearance) with no emergency stop.
+surface (the design clearance) with no emergency stop. In O3 the error (along the path) comes
+from the reference clock slowing down on the outside of a curve while the robot swerves; the
+preview assumed a constant clock rate (fix in progress).
