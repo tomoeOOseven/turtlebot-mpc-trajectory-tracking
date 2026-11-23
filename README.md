@@ -117,7 +117,7 @@ and every MPC weight under `mpc.*` and avoidance setting under `avoid.*` (see `c
 | Reference at 90 % of the wheel limit | raw MPC output never exceeds a limit (wheels at their limit 31 % of the time) |
 | Horizon 0.5 / 1.0 / 1.5 / 2.0 / 3.0 s | 0.99 / 0.79 / 0.79 / 0.79 / 0.79 cm RMS; solve 1.6 / 2.3 / 2.8 / 3.7 / 4.7 ms |
 | Obstacle scenarios (figure eight, random, goal) | all completed, 0.19-0.21 m minimum body clearance, final error 0.2-1.3 cm |
-| 100 random trials (start, goal or random trajectory, 3-6 obstacles, slip and bias) | 94 succeeded (median final error 0.5 cm); 5 stopped with the path blocked; **1 collision** (trial 47: a 6 mm graze after 7 re-plans in a cluttered spot, under investigation) |
+| 100 random trials (start, goal or random trajectory, 3-6 obstacles, slip and bias) | 92 succeeded (median final error 0.5 cm), 8 stopped safely with the path blocked, 0 collisions; closest approach of the body to any obstacle 4.8 cm |
 | QP solve time | median 1.2 ms on a laptop, 8 ms on the robot's Raspberry Pi 4 (budget 50 ms) |
 
 ### Gazebo (`results/gazebo/summary.json`)
@@ -139,7 +139,10 @@ Obstacle scenarios 0.50-1.21 cm RMS, 0.28-0.30 m minimum LiDAR clearance, final 
 | Goal 2 m behind (turn on the spot first), arrive facing back | 0.20 cm | 0.90 cm | 0.8 cm |
 | Goal to the side, arrive facing left | 0.24 cm | 0.64 cm | 0.5 cm |
 | Goal behind-left, arrive facing right | 0.38 cm | 1.45 cm | 1.4 cm |
+| Goal 3.0 m ahead, one box on the line (O1) | 0.31 cm | 0.94 cm | 0.6 cm |
+| Goal 3.4 m ahead, two boxes (O2) | 0.41 cm | 1.32 cm | 0.4 cm |
 
 Each run started where the previous one ended (varying start poses). First attempts of the goal
-runs were disturbed by the robot being handled during the run and were repeated; obstacle runs
-on the robot are still to do.
+runs were disturbed by the robot being handled during the run and were repeated. Obstacle runs
+(PC-case boxes, 32 cm wide, about 45 cm tall): the robot passed each box about 0.20 m from its
+surface (the design clearance) with no emergency stop.

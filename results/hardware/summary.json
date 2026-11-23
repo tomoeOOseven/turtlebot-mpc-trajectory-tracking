@@ -103,6 +103,32 @@
   "blocked_frac": 0.0,
   "completed": true
  },
+ "tb4_mpc_obst1": {
+  "duration": 25.850189924240112,
+  "rms_pos": 0.0031350913162100456,
+  "max_pos": 0.009387401131303652,
+  "rms_head_deg": 3.3262225934806455,
+  "final_pos_err": 0.005777629271595591,
+  "max_offset": 0.53523,
+  "min_lidar_clearance": 0.37712,
+  "saturated_frac": 0.0,
+  "max_wheel": 0.22588,
+  "blocked_frac": 0.0,
+  "completed": true
+ },
+ "tb4_mpc_obst2": {
+  "duration": 29.446799993515015,
+  "rms_pos": 0.004098193647995492,
+  "max_pos": 0.01322000000000001,
+  "rms_head_deg": 3.2259250031743383,
+  "final_pos_err": 0.004415484118417818,
+  "max_offset": 0.50483,
+  "min_lidar_clearance": 0.38035,
+  "saturated_frac": 0.0,
+  "max_wheel": 0.23009,
+  "blocked_frac": 0.0,
+  "completed": true
+ },
  "tb4_mpc_random3": {
   "duration": 46.31749987602234,
   "rms_pos": 0.0020915916932178723,
