@@ -141,7 +141,7 @@
    "rms_head_deg": 10.750187452816732,
    "tv_w": 0.7122420936949105,
    "t_settle_5cm": 16.05000000000109,
-   "ms_median": 0.636500000837259,
+   "ms_median": 1.196400000480935,
    "iter_median": 15.0
   },
   "10": {
@@ -150,7 +150,7 @@
    "rms_head_deg": 7.5803769053802155,
    "tv_w": 0.9163267709639136,
    "t_settle_5cm": 5.0999999999999135,
-   "ms_median": 0.8337500003108289,
+   "ms_median": 1.65134999951988,
    "iter_median": 15.0
   },
   "15": {
@@ -159,7 +159,7 @@
    "rms_head_deg": 7.504714606868947,
    "tv_w": 0.9636455225659208,
    "t_settle_5cm": 4.2999999999999305,
-   "ms_median": 1.1392999995223363,
+   "ms_median": 2.2345500001392793,
    "iter_median": 15.0
   },
   "20": {
@@ -168,7 +168,7 @@
    "rms_head_deg": 7.480275875503724,
    "tv_w": 0.9830687367372417,
    "t_settle_5cm": 4.099999999999935,
-   "ms_median": 1.446499998564832,
+   "ms_median": 2.8528999973786995,
    "iter_median": 15.0
   },
   "30": {
@@ -177,7 +177,7 @@
    "rms_head_deg": 7.47398101121331,
    "tv_w": 0.9960175187976525,
    "t_settle_5cm": 4.049999999999936,
-   "ms_median": 2.3588499998368206,
+   "ms_median": 4.5821999992767815,
    "iter_median": 20.0
   }
  },
@@ -217,17 +217,17 @@
  },
  "monte_carlo": {
   "trials": 100,
-  "success": 84,
-  "collisions": 2,
-  "not_finished": 14,
+  "success": 81,
+  "collisions": 0,
+  "not_finished": 19,
   "with_blocked_episode": 28,
-  "with_replan": 26,
-  "min_clearance_min": -0.0545578426820571,
-  "min_clearance_median": 0.21361843284069204,
-  "final_error_median": 0.007289468792187859,
-  "final_error_p95": 0.02041800172948102,
-  "rms_median": 0.00515532258482561,
-  "time_ratio_median": 1.0061179080031502,
+  "with_replan": 23,
+  "min_clearance_min": 0.05194178728531723,
+  "min_clearance_median": 0.2141698445986061,
+  "final_error_median": 0.007258639045946068,
+  "final_error_p95": 0.02150263025838407,
+  "rms_median": 0.005054509030548884,
+  "time_ratio_median": 1.0021067272871726,
   "rows": [
    {
     "kind": "goal",
@@ -282,11 +282,11 @@
     "collided": false,
     "done": true,
     "min_clearance": 0.15878459835977937,
-    "final_error": 0.008519009731341582,
-    "time_ratio": 1.2184987997261574,
+    "final_error": 0.0076428258388502686,
+    "time_ratio": 1.214008017908983,
     "path_blocked": true,
     "replans": 1,
-    "rms_pos": 0.020624975646691343,
+    "rms_pos": 0.021426031366833586,
     "success": true
    },
    {
@@ -342,11 +342,11 @@
     "collided": false,
     "done": true,
     "min_clearance": 0.150026472400219,
-    "final_error": 0.006347698927880502,
-    "time_ratio": 1.1223749321350593,
+    "final_error": 0.005510279146057507,
+    "time_ratio": 1.127511659513254,
     "path_blocked": true,
     "replans": 1,
-    "rms_pos": 0.020637286338135108,
+    "rms_pos": 0.01961041637574076,
     "success": true
    },
    {
@@ -390,11 +390,11 @@
     "collided": false,
     "done": true,
     "min_clearance": 0.13898293611702728,
-    "final_error": 0.007421338131317835,
-    "time_ratio": 1.067582243660272,
+    "final_error": 0.007347994614142735,
+    "time_ratio": 1.0687899158816077,
     "path_blocked": true,
     "replans": 1,
-    "rms_pos": 0.026008962191326812,
+    "rms_pos": 0.026728838646116172,
     "success": true
    },
    {
@@ -413,24 +413,24 @@
     "kind": "random",
     "collided": false,
     "done": false,
-    "min_clearance": 0.1206847373764744,
-    "final_error": 1.8138249068711543,
+    "min_clearance": 0.21133158823225962,
+    "final_error": 2.0834159222645443,
     "time_ratio": 3.2243875006074183,
     "path_blocked": true,
-    "replans": 19,
-    "rms_pos": 0.015544795403816012,
+    "replans": 26,
+    "rms_pos": 0.012349963309597627,
     "success": false
    },
    {
     "kind": "goal",
     "collided": false,
     "done": false,
-    "min_clearance": 0.12026440105012376,
-    "final_error": 3.1031164618446465,
+    "min_clearance": 0.14877664059182866,
+    "final_error": 3.2182108375023164,
     "time_ratio": 3.4612312865971453,
     "path_blocked": true,
-    "replans": 23,
-    "rms_pos": 0.012929374251368867,
+    "replans": 25,
+    "rms_pos": 0.013063602871233187,
     "success": false
    },
    {
@@ -461,12 +461,12 @@
     "kind": "random",
     "collided": false,
     "done": true,
-    "min_clearance": 0.02876604924591314,
-    "final_error": 0.008268412748024414,
-    "time_ratio": 1.8505878961071403,
+    "min_clearance": 0.20431673707250203,
+    "final_error": 0.008173474583392366,
+    "time_ratio": 1.1095768098252208,
     "path_blocked": true,
-    "replans": 2,
-    "rms_pos": 0.4936431993411907,
+    "replans": 1,
+    "rms_pos": 0.023684157579158094,
     "success": true
    },
    {
@@ -702,11 +702,11 @@
     "collided": false,
     "done": true,
     "min_clearance": 0.15647454920103032,
-    "final_error": 0.005387096002476564,
-    "time_ratio": 1.0864868597026172,
+    "final_error": 0.007008920942754913,
+    "time_ratio": 1.091786795603608,
     "path_blocked": true,
     "replans": 1,
-    "rms_pos": 0.022904117412221474,
+    "rms_pos": 0.022807268192564015,
     "success": true
    },
    {
@@ -726,11 +726,11 @@
     "collided": false,
     "done": true,
     "min_clearance": 0.20569005914691857,
-    "final_error": 0.00785074112640797,
+    "final_error": 0.007849401004869961,
     "time_ratio": 1.1574488013266686,
     "path_blocked": true,
     "replans": 1,
-    "rms_pos": 0.006478994986531729,
+    "rms_pos": 0.006435907913304945,
     "success": true
    },
    {
@@ -749,12 +749,12 @@
     "kind": "random",
     "collided": false,
     "done": false,
-    "min_clearance": 0.01650065353065991,
-    "final_error": 3.213288076941661,
+    "min_clearance": 0.18009856418987408,
+    "final_error": 3.3633216296574266,
     "time_ratio": 3.2915200019226023,
     "path_blocked": true,
-    "replans": 2,
-    "rms_pos": 0.15860095049262513,
+    "replans": 1,
+    "rms_pos": 0.13524947289513517,
     "success": false
    },
    {
@@ -773,24 +773,24 @@
     "kind": "random",
     "collided": false,
     "done": false,
-    "min_clearance": 0.1426584162726935,
-    "final_error": 2.2446558449325575,
+    "min_clearance": 0.19466854015234658,
+    "final_error": 2.3029151675927797,
     "time_ratio": 3.3540046681111146,
     "path_blocked": true,
-    "replans": 4,
-    "rms_pos": 0.1709380001171286,
+    "replans": 1,
+    "rms_pos": 0.200451654822256,
     "success": false
    },
    {
     "kind": "goal",
     "collided": false,
     "done": false,
-    "min_clearance": 0.1248083277366433,
-    "final_error": 0.9834333126888994,
+    "min_clearance": 0.35918425167361473,
+    "final_error": 1.1699424905690514,
     "time_ratio": 3.572416898494037,
     "path_blocked": true,
-    "replans": 5,
-    "rms_pos": 0.08415239118827449,
+    "replans": 20,
+    "rms_pos": 0.006163804845805181,
     "success": false
    },
    {
@@ -868,14 +868,14 @@
    {
     "kind": "random",
     "collided": false,
-    "done": true,
-    "min_clearance": 0.06425799285745357,
-    "final_error": 0.008473832343163597,
-    "time_ratio": 1.6938813504999237,
+    "done": false,
+    "min_clearance": 0.15694214449470667,
+    "final_error": 3.679836058835584,
+    "time_ratio": 3.368941797103778,
     "path_blocked": true,
-    "replans": 3,
-    "rms_pos": 0.3126382206237472,
-    "success": true
+    "replans": 1,
+    "rms_pos": 0.08541485862416966,
+    "success": false
    },
    {
     "kind": "goal",
@@ -941,12 +941,12 @@
     "kind": "random",
     "collided": false,
     "done": false,
-    "min_clearance": 0.038528985074199745,
-    "final_error": 3.8745130616971277,
+    "min_clearance": 0.15538142951294637,
+    "final_error": 3.974953239502181,
     "time_ratio": 3.252304028264951,
     "path_blocked": true,
-    "replans": 6,
-    "rms_pos": 0.17173766707359933,
+    "replans": 1,
+    "rms_pos": 0.21408448564729637,
     "success": false
    },
    {
@@ -977,12 +977,12 @@
     "kind": "goal",
     "collided": false,
     "done": false,
-    "min_clearance": 0.13219213619416054,
-    "final_error": 1.0795599669737013,
+    "min_clearance": 0.18677852092922226,
+    "final_error": 1.1128687895174443,
     "time_ratio": 3.6380807386129392,
     "path_blocked": true,
-    "replans": 15,
-    "rms_pos": 0.24527093891748306,
+    "replans": 0,
+    "rms_pos": 0.02646818646325951,
     "success": false
    },
    {
@@ -990,11 +990,11 @@
     "collided": false,
     "done": true,
     "min_clearance": 0.1461682405631462,
-    "final_error": 0.005715603468143845,
+    "final_error": 0.006365299010645024,
     "time_ratio": 1.122580497156845,
     "path_blocked": true,
     "replans": 1,
-    "rms_pos": 0.011600849813935494,
+    "rms_pos": 0.012539489043796882,
     "success": true
    },
    {
@@ -1014,11 +1014,11 @@
     "collided": false,
     "done": true,
     "min_clearance": 0.17179672578737054,
-    "final_error": 0.009958421669651713,
-    "time_ratio": 1.0992195703918057,
+    "final_error": 0.00976460294747306,
+    "time_ratio": 1.103280726440053,
     "path_blocked": true,
     "replans": 1,
-    "rms_pos": 0.015116967398195244,
+    "rms_pos": 0.013622749449755597,
     "success": true
    },
    {
@@ -1060,14 +1060,14 @@
    {
     "kind": "random",
     "collided": false,
-    "done": true,
-    "min_clearance": 0.058188460065012215,
-    "final_error": 0.009784301469046141,
-    "time_ratio": 3.234626404389066,
+    "done": false,
+    "min_clearance": 0.05194178728531723,
+    "final_error": 4.226385436704119,
+    "time_ratio": 3.295557122899225,
     "path_blocked": true,
-    "replans": 10,
-    "rms_pos": 0.2486877862063533,
-    "success": true
+    "replans": 1,
+    "rms_pos": 0.09918869638381883,
+    "success": false
    },
    {
     "kind": "goal",
@@ -1085,12 +1085,12 @@
     "kind": "random",
     "collided": false,
     "done": false,
-    "min_clearance": 0.12928489573717344,
-    "final_error": 0.4600548507078083,
+    "min_clearance": 0.1340779583124821,
+    "final_error": 3.0506920996899303,
     "time_ratio": 3.32781044865525,
     "path_blocked": true,
-    "replans": 2,
-    "rms_pos": 0.03216779189921336,
+    "replans": 0,
+    "rms_pos": 0.06169630016159896,
     "success": false
    },
    {
@@ -1107,14 +1107,14 @@
    },
    {
     "kind": "random",
-    "collided": true,
+    "collided": false,
     "done": false,
-    "min_clearance": -0.0545578426820571,
-    "final_error": 3.4051484570713435,
+    "min_clearance": 0.36083022318401864,
+    "final_error": 3.809180832325127,
     "time_ratio": 3.283011829339301,
     "path_blocked": true,
-    "replans": 23,
-    "rms_pos": 0.024350662530920504,
+    "replans": 29,
+    "rms_pos": 0.01389211736114074,
     "success": false
    },
    {
@@ -1158,11 +1158,11 @@
     "collided": false,
     "done": true,
     "min_clearance": 0.16705036425774789,
-    "final_error": 0.009728107003521294,
+    "final_error": 0.009720133844262641,
     "time_ratio": 1.1656198090789338,
     "path_blocked": true,
     "replans": 1,
-    "rms_pos": 0.01513808306179581,
+    "rms_pos": 0.014837998328398463,
     "success": true
    },
    {
@@ -1191,14 +1191,14 @@
    },
    {
     "kind": "goal",
-    "collided": true,
-    "done": true,
-    "min_clearance": -0.05005272073767175,
-    "final_error": 0.006899674521702403,
-    "time_ratio": 3.207385016970044,
+    "collided": false,
+    "done": false,
+    "min_clearance": 0.05542911313288951,
+    "final_error": 3.7065355905587167,
+    "time_ratio": 3.4104032466694734,
     "path_blocked": true,
-    "replans": 3,
-    "rms_pos": 0.42009415489794044,
+    "replans": 1,
+    "rms_pos": 0.3870812895478922,
     "success": false
    },
    {
@@ -1230,11 +1230,11 @@
     "collided": false,
     "done": true,
     "min_clearance": 0.20657906140333537,
-    "final_error": 0.0082069721613836,
-    "time_ratio": 1.129679409058641,
+    "final_error": 0.008765132682002097,
+    "time_ratio": 1.1379597816904878,
     "path_blocked": true,
     "replans": 0,
-    "rms_pos": 0.009011923311875312,
+    "rms_pos": 0.00867778066389097,
     "success": true
    },
    {
@@ -1276,37 +1276,37 @@
    {
     "kind": "random",
     "collided": false,
-    "done": true,
-    "min_clearance": 0.1816826598741031,
-    "final_error": 0.004683322959542632,
-    "time_ratio": 1.0793074146112445,
+    "done": false,
+    "min_clearance": 0.136454078228675,
+    "final_error": 4.613690577447356,
+    "time_ratio": 3.2607245131551217,
     "path_blocked": true,
-    "replans": 1,
-    "rms_pos": 0.043061781994437894,
-    "success": true
+    "replans": 0,
+    "rms_pos": 0.2778827948903493,
+    "success": false
    },
    {
     "kind": "goal",
     "collided": false,
     "done": false,
     "min_clearance": 0.14572747067817582,
-    "final_error": 0.9312877476565461,
+    "final_error": 0.9606007122606988,
     "time_ratio": 3.486639915265954,
     "path_blocked": true,
     "replans": 0,
-    "rms_pos": 0.03030092044664484,
+    "rms_pos": 0.026491360890367556,
     "success": false
    },
    {
     "kind": "random",
     "collided": false,
     "done": false,
-    "min_clearance": 0.028019315900329134,
-    "final_error": 3.561057950548845,
+    "min_clearance": 0.06572447079923938,
+    "final_error": 3.544964980150124,
     "time_ratio": 3.292963141223828,
     "path_blocked": true,
-    "replans": 2,
-    "rms_pos": 0.22479451603978293,
+    "replans": 1,
+    "rms_pos": 0.02616391696811362,
     "success": false
    },
    {
@@ -1325,12 +1325,12 @@
     "kind": "random",
     "collided": false,
     "done": true,
-    "min_clearance": 0.14152908467619563,
-    "final_error": 0.009282633017109389,
-    "time_ratio": 1.1210769217595082,
+    "min_clearance": 0.1400872120097033,
+    "final_error": 0.009378825770613164,
+    "time_ratio": 1.1197533362556593,
     "path_blocked": true,
     "replans": 1,
-    "rms_pos": 0.018830697913981436,
+    "rms_pos": 0.018507003079890207,
     "success": true
    },
    {
@@ -1409,12 +1409,12 @@
     "kind": "goal",
     "collided": false,
     "done": false,
-    "min_clearance": 0.11436753814326467,
-    "final_error": 1.0222822062548038,
+    "min_clearance": 0.25000621688681024,
+    "final_error": 1.2639239877717146,
     "time_ratio": 3.808540369299747,
     "path_blocked": true,
     "replans": 18,
-    "rms_pos": 0.01458693689770235,
+    "rms_pos": 0.007612581961728918,
     "success": false
    },
    {
@@ -1433,9 +1433,9 @@
  },
  "computation_laptop": {
   "turtlebot4": {
-   "ms_median": 1.1345999992045108,
-   "ms_p99": 1.6498339980898882,
-   "ms_max": 1.8829000000550877,
+   "ms_median": 1.3627000007545575,
+   "ms_p99": 2.4478540017298656,
+   "ms_max": 3.250300000217976,
    "iter_median": 20.0,
    "iter_max": 50.0
   }

@@ -41,11 +41,11 @@ command latency measured on the iRobot Create~3 base, and an offset-free disturb
 removes the steady error caused by wheel slip, bias and yaw-gain mismatch. The QP is solved
 by a dense ADMM written in NumPy in a median of 8\,ms on the robot's Raspberry~Pi~4.
 Obstacles detected by the LiDAR are avoided by deforming the reference sideways; the MPC
-preview follows the predicted deformation over its horizon. In simulation the observer
-lowers the error under 20\,\% wheel slip from 1.56 to 0.13\,cm RMS, the delay model keeps the
-error at 0.30\,cm with 0.3\,s of latency where the plain MPC reaches 10.7\,cm, the actuator
-limits are never exceeded, and 92 of 100 randomised obstacle scenarios reach the goal with no
-collision. On a TurtleBot~4 Lite, 13 runs covering desired, random and start-to-goal
+preview follows the predicted deformation over its horizon. In simulation of the TurtleBot~4 with its
+measured latency, the observer lowers the error under 20\,\% wheel slip from 1.76 to
+0.15\,cm RMS, the delay model keeps the error at 0.35\,cm with 0.3\,s of latency where the
+plain MPC reaches 14\,cm, the actuator limits are never exceeded, and in 100 randomised
+obstacle scenarios the robot never collides (81 reach the goal, 19 stop safely). On a TurtleBot~4 Lite, 13 runs covering desired, random and start-to-goal
 trajectories from varying start poses and three obstacle layouts track with 0.15--0.41\,cm
 RMS (2.7\,cm while swerving around a box on a figure eight), keeping about 0.2\,m from every
 obstacle.
@@ -359,7 +359,7 @@ samples the desired trajectory at the clock times the horizon will reach and app
 $d$ predicted by running the governor's own profile toward its current target over the
 horizon. A first version held $d$ at its current value; the MPC then lagged every manoeuvre,
 with 7.5\,cm RMS error in Gazebo while the offset was changing. With the predicted profile
-the obstacle scenarios track at 0.5--1.2\,cm RMS (Section~\ref{sec:gazebo}).
+the obstacle scenarios track at 0.4--1.4\,cm RMS (Section~\ref{sec:gazebo}).
 
 \subsection{Reference clock}
 The trajectory is indexed by $\tau$ with $\dot\tau = \sigma \in [0, 1]$, and the feed-forward
@@ -410,48 +410,52 @@ through the wheels (they vanish when the wheels stop), a sinusoidal yaw disturba
 configurable command latency. It feeds back the pose with Gaussian noise (3\,mm, 0.3$^\circ$)
 and ray-casts a 360-beam LiDAR at 5\,Hz against cylinders and walls. Gazebo~\cite{koenig2004}
 runs the stock Burger model in a 6\,m$\times$5\,m arena with four cylinders, with the
-\texttt{/clock} rate raised to 200\,Hz. Unless stated, the Burger limits and $D = 1$ are used.
+\texttt{/clock} rate raised to 200\,Hz. Every Python simulation uses the TurtleBot~4: its limits
+and footprint, the supervisor settings of the robot ($r_\text{safe} = 0.38$\,m, no reversing)
+and the plant as measured on it, a latency of $D = 4$ periods and a 12\,\% yaw gain, with the
+disturbances below added on top. Gazebo, which has no TurtleBot~4 model in its classic
+version, checks the ROS~2 node, the physics and the sensor path on a second robot, the Burger.
 
 \subsection{Initial error and constraint handling}\label{sec:cons}
 Started 25\,cm and $100^\circ$ off the figure eight (connector and align phase disabled), the
-robot is within 5\,cm of the reference after 5.0\,s and within 1\,cm after 5.7\,s, and then
-tracks with 0.12\,cm RMS (Fig.~\ref{fig:init}). During the transient both wheels run at the
-0.22\,m/s limit and never beyond (Fig.~\ref{fig:inputs}). With a deliberately aggressive
+robot is within 5\,cm of the reference after 3.9\,s and within 1\,cm after 4.3\,s, and then
+tracks with 0.16\,cm RMS (Fig.~\ref{fig:init}). During the transient the wheels run at the
+0.306\,m/s limit and never beyond (Fig.~\ref{fig:inputs}). With a deliberately aggressive
 reference that uses 90\,\% of the wheel limit, started off the path under 20\,\% slip, one wheel
-is at its limit 31\,\% of the time; the raw MPC output never violates a constraint and the
-outer shaper never has to scale a command. The QP takes a median of 15 ADMM iterations.
+is at its limit 24\,\% of the time; the raw MPC output never violates a constraint and the
+outer shaper never has to scale a command. The QP takes a median of 20 ADMM iterations.
 
 \begin{figure*}[t]
 \centering
 \includegraphics[width=0.49\textwidth]{initial_error.pdf}\hfill
 \includegraphics[width=0.49\textwidth]{inputs.pdf}
-\caption{Left pair: figure eight from a 25\,cm, $100^\circ$ initial error (Python simulator):
-path and position error on a log scale. Right pair: wheel rim speeds against the 0.22\,m/s
-limit, and the yaw-rate command of the MPC against the $\pm2.84$\,rad/s limit.}
+\caption{Left pair: figure eight from a 25\,cm, $100^\circ$ initial error (TurtleBot~4 model):
+path and position error on a log scale. Right pair: wheel rim speeds against the 0.306\,m/s
+limit, and the yaw-rate command of the MPC against the $\pm1.9$\,rad/s limit (TurtleBot~4).}
 \label{fig:init}\label{fig:inputs}
 \end{figure*}
 
 \subsection{Disturbances and the offset-free observer}
-Table~\ref{tab:dist} averages ten seeds of the figure eight. Without disturbances the observer
-costs nothing measurable. Under wheel slip or a bias the MPC without observer settles
-1.6--1.7\,cm off the path; with the observer the error returns to 0.13\,cm, and the estimate
-converges to the true yaw bias within about 3\,s (Fig.~\ref{fig:dist}). The combined case adds a
-0.3\,Hz yaw-rate oscillation of $\pm0.3$\,rad/s, which the deliberately slow observer follows
-only partly (0.79\,cm).
+Table~\ref{tab:dist} averages ten seeds of the figure eight. Even without added disturbances
+the observer helps a little, because it absorbs the 12\,\% yaw gain of the base. Under wheel
+slip or a bias the MPC without observer settles 1.8--2.3\,cm off the path; with the observer the
+error returns to 0.15--0.16\,cm, and the estimate converges to the true yaw bias within about
+3\,s (Fig.~\ref{fig:dist}). The combined case adds a 0.3\,Hz yaw-rate oscillation of
+$\pm0.3$\,rad/s, which the deliberately slow observer follows only partly (1.15\,cm).
 
 \begin{table}[t]
 \centering
-\caption{Figure eight under disturbances: RMS / max position error [cm] (Python simulator,
+\caption{Figure eight under disturbances: RMS / max position error [cm] (TurtleBot~4 model,
 10 seeds)}
 \label{tab:dist}
 \begin{tabular}{@{}lcc@{}}
 \toprule
 Disturbance & MPC, no observer & MPC \\
 \midrule
-none (lag, latency, noise) & 0.10 / 0.40 & 0.13 / 0.38 \\
-left wheel slip 20\,\% & 1.56 / 2.12 & \textbf{0.13} / 0.57 \\
-bias 2\,cm/s, 0.25\,rad/s & 1.67 / 2.01 & \textbf{0.13} / 0.38 \\
-combined + 0.3\,Hz yaw oscillation & 2.07 / 3.37 & \textbf{0.79} / 1.34 \\
+none (measured plant only) & 0.23 / 0.54 & 0.16 / 0.48 \\
+left wheel slip 20\,\% & 1.76 / 2.32 & \textbf{0.15} / 0.81 \\
+bias 2\,cm/s, 0.25\,rad/s & 2.27 / 2.86 & \textbf{0.16} / 0.42 \\
+combined + 0.3\,Hz yaw oscillation & 2.62 / 4.32 & \textbf{1.15} / 2.06 \\
 \bottomrule
 \end{tabular}
 \end{table}
@@ -467,8 +471,9 @@ without the observer, and the observer's yaw-rate estimate.}
 \subsection{Command latency}\label{sec:delay}
 Fig.~\ref{fig:delay} runs the TurtleBot~4 figure eight of the hardware experiments with 1 to 6
 periods of latency and the measured 12\,\% yaw gain. Without the delay model the error grows
-from 0.16\,cm to 0.98\,cm at 0.25\,s and 10.7\,cm at 0.3\,s, where the loop is close to
-instability. With the delay model it stays between 0.16 and 0.30\,cm over the whole range.
+from 0.16\,cm to 0.41\,cm at the measured 0.2\,s, then to 9.9\,cm at 0.25\,s and 14\,cm at
+0.3\,s, where the loop has lost stability. With the delay model it stays between 0.16 and
+0.35\,cm over the whole range.
 
 \begin{figure}[t]
 \centering
@@ -479,11 +484,11 @@ simulator, 5 seeds). The Create~3 latency is marked.}
 \end{figure}
 
 \subsection{Prediction horizon and computation}
-With the combined disturbance, a 0.5\,s horizon gives 0.98\,cm RMS and slower convergence
-(9.6\,s to 5\,cm); from 1\,s on the error is 0.79\,cm and does not improve further, while the
-solve time keeps growing linearly (Fig.~\ref{fig:horizon}). The 1.5\,s horizon leaves margin
-for the latency and the offset changes of the avoidance layer. On a laptop the QP takes a
-median of 1.2\,ms (99th percentile 1.9\,ms); on the Raspberry~Pi~4 of the robot, a median of
+With the combined disturbance, a 0.5\,s horizon is too short for a plant that answers 0.2\,s
+late: 7.7\,cm RMS and 16\,s to reach 5\,cm. From 1\,s on the error is 1.15\,cm and does not
+improve further, while the solve time keeps growing linearly (Fig.~\ref{fig:horizon}). The
+1.5\,s horizon leaves margin for the latency and the offset changes of the avoidance layer. On
+a laptop the QP takes a median of 1.4\,ms (99th percentile 2.5\,ms); on the Raspberry~Pi~4 of the robot, a median of
 8.3\,ms, 99th percentile 10.4\,ms and a maximum of 30\,ms, all within the 50\,ms period.
 
 \begin{figure*}[t]
@@ -497,22 +502,26 @@ time on a laptop (right).}
 \subsection{Obstacle avoidance and randomised scenarios}
 In the three arena scenarios of Fig.~\ref{fig:obs} (figure eight, random trajectory, start to
 goal, under 20\,\% slip) the robot completes the trajectory with a minimum body clearance of
-0.19--0.21\,m and a final error of 0.2--1.3\,cm. Without the avoidance layer the same figure
-eight passes 4.9\,cm from an obstacle.
+0.17--0.21\,m and a final error of 2.3--2.7\,cm. Without the avoidance layer the same figure
+eight passes 5.2\,cm from an obstacle.
 
 The randomised study draws 100 scenarios: a random start pose, either a random goal pose or a
 random trajectory, 3--6 random cylinders, and random slip and bias. The robot reached the end of
-its trajectory in 92 trials (median final error 0.5\,cm, 95th percentile 0.7\,cm) and stopped
-safely in the other 8, where the obstacles closed the path for the local avoidance layer; there
-was no collision, and the smallest body clearance in any trial was 4.8\,cm. A first version of
-the study had one contact, which turned out to be the simulator letting a bias move the robot
-while its wheels were stopped; with the disturbances acting through the wheels the contact
-disappears.
+its trajectory in 81 trials (median final error 0.7\,cm, 95th percentile 2.2\,cm) and stopped
+safely in the other 19, where the obstacles closed the path for the local avoidance layer: the
+TurtleBot~4 is 0.35\,m wide and keeps 0.38\,m from every point, so a 6\,m$\times$5\,m arena with up
+to six cylinders closes off more often than for a smaller robot. There was no collision; the
+smallest body clearance in any trial was 5.2\,cm. Two earlier versions of the study had
+contacts, both while the robot stood still in front of an obstacle. The first was the simulator
+letting a bias move the robot with its wheels stopped. The second was real behaviour: with the
+path blocked, the supervisor kept turning the robot toward its reference, the 0.2\,s latency made
+that turn rock back and forth, and with unequal wheel slip the rocking walked the robot into the
+obstacle. The supervisor now holds still while the path is blocked.
 
 \begin{figure*}[t]
 \centering
 \includegraphics[width=0.85\textwidth]{obstacles_sim.pdf}
-\caption{Obstacle avoidance in the Python simulator under 20\,\% wheel slip. Grey: obstacles;
+\caption{Obstacle avoidance on the TurtleBot~4 model under 20\,\% wheel slip. Grey: obstacles;
 dotted: obstacle inflated by the robot radius.}
 \label{fig:obs}
 \end{figure*}
@@ -527,9 +536,9 @@ error (successful trials).}
 
 \subsection{Gazebo}\label{sec:gazebo}
 Table~\ref{tab:gz} summarises the ROS~2 node in Gazebo. All scenarios complete; with obstacles
-the error is 0.50--1.21\,cm RMS and the nearest LiDAR point stays 0.28--0.30\,m from the robot
+the error is 0.36--1.43\,cm RMS and the nearest LiDAR point stays 0.29--0.30\,m from the robot
 centre (Fig.~\ref{fig:gz}). Without the avoidance layer the figure eight passes 0.14\,m from
-obstacle points, is halted by the emergency corridor and tracks with 60\,cm RMS error.
+obstacle points, is halted by the emergency corridor and tracks with 58\,cm RMS error.
 
 \begin{table}[t]
 \centering
@@ -540,11 +549,11 @@ point [m]}
 \toprule
 Scenario & error & final & LiDAR \\
 \midrule
-figure eight, offset start & 0.48 / 4.38 & 0.30 & -- \\
-figure eight, obstacles & 1.21 / 5.04 & 0.30 & 0.30 \\
-random trajectory, obstacles & 0.50 / 3.53 & 0.36 & 0.28 \\
-start to goal, obstacles & 0.63 / 3.04 & 1.18 & 0.30 \\
-figure eight, no avoidance & 60.5 / 129 & 2.54 & 0.14 \\
+figure eight, offset start & 0.46 / 5.49 & 0.38 & -- \\
+figure eight, obstacles & 1.43 / 5.27 & 1.30 & 0.30 \\
+random trajectory, obstacles & 0.36 / 2.56 & 0.62 & 0.29 \\
+start to goal, obstacles & 0.56 / 3.30 & 0.21 & 0.29 \\
+figure eight, no avoidance & 58.2 / 132 & 4.47 & 0.14 \\
 \bottomrule
 \end{tabular}
 \end{table}
@@ -631,9 +640,8 @@ the prediction, rather than detuning the feedback, kept the tracking at the simu
 
 \emph{Reactive avoidance.} The governor sees only what the LiDAR sees now. When an obstacle comes
 into view gradually, its target keeps moving and the tracking error grows while it does
-(O3; 7.7\,cm maximum in the simulated figure eight with obstacles). A layout that closes the
-path stops the robot safely instead of finding a way round (8 of 100 randomised trials); a
-global planner would be needed for that. In the simulator, a box placed next to the crossing of
+(O3). A layout that closes the path stops the robot safely instead of finding a way round
+(19 of 100 randomised trials with the TurtleBot~4); a global planner would be needed for that. In the simulator, a box placed next to the crossing of
 the figure eight, where the path passes it twice, reduced the clearance to 6--13\,cm instead of
 the design 20\,cm.
 

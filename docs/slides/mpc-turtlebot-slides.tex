@@ -233,7 +233,7 @@ Always feasible: holding the last command satisfies every constraint.
  & $d$ held & $d$ predicted\\
 \midrule
 while $d$ changes & 7.5 cm & \textbf{$<$1 cm}\\
-RMS overall & 4.2--5.9 cm & \textbf{0.5--1.2 cm}\\
+RMS overall & 4.2--5.9 cm & \textbf{0.4--1.4 cm}\\
 \bottomrule
 \end{tabular}
 \end{column}
@@ -241,7 +241,7 @@ RMS overall & 4.2--5.9 cm & \textbf{0.5--1.2 cm}\\
 \end{frame}
 
 % ---------------------------------------------------------------------------
-\begin{frame}{Simulation: convergence and constraints}
+\begin{frame}{Simulation (TurtleBot 4 model): convergence and constraints}
 \vspace{0.2em}
 \centering
 \includegraphics[width=0.49\textwidth]{initial_error.pdf}\hfill
@@ -249,12 +249,12 @@ RMS overall & 4.2--5.9 cm & \textbf{0.5--1.2 cm}\\
 
 \vspace{0.6em}
 \raggedright\small
-From 25 cm and $100^\circ$ off: within 1 cm after \textbf{5.7 s}, then 0.12 cm RMS. Wheels run at the limit during the transient, never beyond.
-With a reference at 90 \% of the wheel limit: wheel at the limit 31 \% of the time, \textbf{zero} constraint violations in the raw MPC output.
+Measured plant: 0.2 s latency, 12 \% yaw gain. From 25 cm and $100^\circ$ off: within 1 cm after \textbf{4.3 s}, then 0.16 cm RMS. Wheels run at the 0.306 m/s limit during the transient, never beyond.
+With a reference at 90 \% of the wheel limit: wheel at the limit 24 \% of the time, \textbf{zero} constraint violations in the raw MPC output.
 \end{frame}
 
 % ---------------------------------------------------------------------------
-\begin{frame}{Simulation: disturbances and latency}
+\begin{frame}{Simulation (TurtleBot 4 model): disturbances and latency}
 \begin{columns}[T]
 \begin{column}{0.5\textwidth}
 \vspace{0.1em}
@@ -264,10 +264,10 @@ With a reference at 90 \% of the wheel limit: wheel at the limit 31 \% of the ti
 \toprule
  & no observer & MPC\\
 \midrule
-none & 0.10 cm & 0.13 cm\\
-20 \% wheel slip & 1.56 cm & \textbf{0.13 cm}\\
-2 cm/s + 0.25 rad/s bias & 1.67 cm & \textbf{0.13 cm}\\
-combined + oscillation & 2.07 cm & \textbf{0.79 cm}\\
+none & 0.23 cm & 0.16 cm\\
+20 \% wheel slip & 1.76 cm & \textbf{0.15 cm}\\
+2 cm/s + 0.25 rad/s bias & 2.27 cm & \textbf{0.16 cm}\\
+combined + oscillation & 2.62 cm & \textbf{1.15 cm}\\
 \bottomrule
 \end{tabular}
 \end{column}
@@ -280,7 +280,7 @@ combined + oscillation & 2.07 cm & \textbf{0.79 cm}\\
 \end{frame}
 
 % ---------------------------------------------------------------------------
-\begin{frame}{Simulation: obstacles and 100 random scenarios}
+\begin{frame}{Simulation (TurtleBot 4 model): obstacles and 100 random scenarios}
 \vspace{0.1em}
 \centering
 \includegraphics[width=0.66\textwidth]{obstacles_sim.pdf}
@@ -288,12 +288,12 @@ combined + oscillation & 2.07 cm & \textbf{0.79 cm}\\
 \vspace{0.1em}
 \raggedright\small
 \begin{columns}[T]
-\begin{column}{0.33\textwidth}\centering\bignum{\textwidth}{92 / 100}{c1}\\\muted{reached the goal}\end{column}
+\begin{column}{0.33\textwidth}\centering\bignum{\textwidth}{81 / 100}{c1}\\\muted{reached the goal}\end{column}
 \begin{column}{0.33\textwidth}\centering\bignum{\textwidth}{0}{good}\\\muted{collisions}\end{column}
-\begin{column}{0.33\textwidth}\centering\bignum{\textwidth}{0.5 cm}{c1}\\\muted{median final error}\end{column}
+\begin{column}{0.33\textwidth}\centering\bignum{\textwidth}{0.7 cm}{c1}\\\muted{median final error}\end{column}
 \end{columns}
 \vspace{0.2em}
-\muted{Random start, random goal or trajectory, 3--6 obstacles, random slip and bias. The other 8 stopped safely with the path closed.}
+\muted{Random start, random goal or trajectory, 3--6 obstacles, random slip and bias. The other 19 stopped safely: the 0.35 m robot with 0.38 m clearance finds the path closed more often.}
 \end{frame}
 
 % ---------------------------------------------------------------------------
@@ -305,8 +305,8 @@ combined + oscillation & 2.07 cm & \textbf{0.79 cm}\\
 
 \vspace{0.6em}
 \raggedright\small
-All scenarios complete. With obstacles: \textbf{0.50--1.21 cm} RMS, nearest LiDAR point 0.28--0.30 m.
-Without the avoidance layer the figure eight passes 0.14 m from obstacle points and tracks with 60 cm RMS.
+All scenarios complete. With obstacles: \textbf{0.36--1.43 cm} RMS, nearest LiDAR point 0.29--0.30 m.
+Without the avoidance layer the figure eight passes 0.14 m from obstacle points and tracks with 58 cm RMS.
 \end{frame}
 
 % ---------------------------------------------------------------------------
@@ -365,7 +365,7 @@ Without the avoidance layer the figure eight passes 0.14 m from obstacle points 
 \begin{itemize}
 \item \textbf{Reactive avoidance.} When an obstacle appears gradually, the target offset keeps moving and the robot cuts inside until it settles (O3: 8.4 cm, reproduced in simulation at 8.5 cm). Closed paths stop the robot safely; a global planner would be needed to go round.
 \item \textbf{One scan plane} at about 0.19 m: low, thin or overhanging objects (a chair seat) are not seen.
-\item \textbf{Slow observer} by choice (1.2 s): oscillating disturbances are only partly removed (0.79 cm).
+\item \textbf{Slow observer} by choice (1.2 s): oscillating disturbances are only partly removed (1.15 cm).
 \item \textbf{No terminal constraint}: recursive feasibility holds; stability is supported by the terminal weight, the horizon study and the experiments, not by proof.
 \end{itemize}
 \end{frame}
