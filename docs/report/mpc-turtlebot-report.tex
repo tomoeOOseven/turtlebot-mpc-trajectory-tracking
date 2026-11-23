@@ -563,7 +563,7 @@ The hardware runs (Table~\ref{tab:hw}, Figs.~\ref{fig:hw} and~\ref{fig:hwerr}) c
 run starts where the previous one ended, so the start poses vary; the goal runs place the goal
 ahead, behind the robot (it first turns $165^\circ$ in place), to the side and behind-left, each
 with a different final heading. The obstacles are PC-case boxes (32\,cm wide, about 45\,cm
-tall) placed on and beside the line. The errors are relative to odometry, which does not see
+tall) placed on and beside the line (Fig.~\ref{fig:photo}). The errors are relative to odometry, which does not see
 wheel drift; we did not measure the final poses on the floor.
 
 All runs without obstacles track with 0.15--0.38\,cm RMS and at most 1.45\,cm, from 0.08 to
@@ -605,6 +605,14 @@ O3: figure eight, box on the path & 2.73 / 8.37 & 0.8 \\
 and confirmed by the LiDAR.}
 \label{fig:hw}
 \end{figure*}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.62\columnwidth]{../media/o2_setup.jpg}
+\caption{Set-up of run O2: the TurtleBot~4 Lite on its start mark, box~A on the line,
+box~B further on and to the left.}
+\label{fig:photo}
+\end{figure}
 
 \begin{figure}[t]
 \centering
