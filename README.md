@@ -146,6 +146,8 @@ Obstacle scenarios 0.50-1.21 cm RMS, 0.28-0.30 m minimum LiDAR clearance, final 
 Each run started where the previous one ended (varying start poses). First attempts of the goal
 runs were disturbed by the robot being handled during the run and were repeated. Obstacle runs
 (PC-case boxes, 32 cm wide, about 45 cm tall): the robot passed each box about 0.20 m from its
-surface (the design clearance) with no emergency stop. In O3 the error (along the path) comes
-from the reference clock slowing down on the outside of a curve while the robot swerves; the
-preview assumed a constant clock rate (fix in progress).
+surface (the design clearance) with no emergency stop. In O3 the error is cross-track while the box
+comes into view: the avoidance layer keeps raising its target offset (0.13 to 0.62 m over 5 s)
+and the MPC preview, which extrapolates the offset toward the current target, cuts slightly
+inside until the offset settles; the error is back under 1 cm 1.5 s later. The simulator
+reproduces this run (2.4 cm RMS, 8.5 cm max against 2.7 / 8.4 cm on the robot).
