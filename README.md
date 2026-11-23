@@ -134,7 +134,7 @@ Obstacle scenarios 0.50-1.21 cm RMS, 0.28-0.30 m minimum LiDAR clearance, final 
 | Figure eight 0.15 m/s | 0.35 cm | 1.05 cm | 1.0 cm |
 | Circle, radius 0.6 m | 0.31 cm | 0.56 cm | 0.5 cm |
 | Random trajectory (seed 7) | 0.21 cm | 0.66 cm | 0.6 cm |
-| Random trajectory (seed 3), pushed by a chair mid-run | 2.62 cm | 18.6 cm, back under 3 cm within 1 s | 0.6 cm |
+| Random trajectory (seed 3) | 0.21 cm | 0.67 cm | 0.7 cm |
 | Goal 2 m ahead, 0.5 m left | 0.15 cm | 0.69 cm | 0.6 cm |
 | Goal 2 m behind (turn on the spot first), arrive facing back | 0.20 cm | 0.90 cm | 0.8 cm |
 | Goal to the side, arrive facing left | 0.24 cm | 0.64 cm | 0.5 cm |

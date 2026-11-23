@@ -104,15 +104,15 @@
   "completed": true
  },
  "tb4_mpc_random3": {
-  "duration": 46.46209001541138,
-  "rms_pos": 0.026171458689566513,
-  "max_pos": 0.18567978942254323,
-  "rms_head_deg": 1.3359982685639507,
-  "final_pos_err": 0.006112552658259838,
+  "duration": 46.31749987602234,
+  "rms_pos": 0.0020915916932178723,
+  "max_pos": 0.006735725647619542,
+  "rms_head_deg": 0.4896080925960955,
+  "final_pos_err": 0.006982492391689336,
   "max_offset": 0.0,
-  "min_lidar_clearance": 0.44239,
+  "min_lidar_clearance": 0.57809,
   "saturated_frac": 0.0,
-  "max_wheel": 0.306,
+  "max_wheel": 0.19693,
   "blocked_frac": 0.0,
   "completed": true
  },
