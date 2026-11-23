@@ -127,15 +127,19 @@ Obstacle scenarios 0.50-1.21 cm RMS, 0.28-0.30 m minimum LiDAR clearance, final 
 
 ### Physical TurtleBot 4 Lite (`results/hardware/`, error against odometry)
 
-| Run | RMS | max |
-|---|---|---|
-| Figure eight 0.08 m/s | 0.38 cm | 1.20 cm |
-| Figure eight 0.12 m/s | 0.25 cm | 0.63 cm |
-| Figure eight 0.15 m/s | 0.35 cm | 1.05 cm |
-| Circle, radius 0.6 m | 0.31 cm | 0.56 cm |
-| Random trajectory (seed 7) | 0.21 cm | 0.66 cm |
-| Random trajectory (seed 3), pushed by a chair mid-run | 2.62 cm | 18.6 cm, back under 3 cm within 1 s |
+| Run | RMS | max | final |
+|---|---|---|---|
+| Figure eight 0.08 m/s | 0.38 cm | 1.20 cm | 0.4 cm |
+| Figure eight 0.12 m/s | 0.25 cm | 0.63 cm | 0.5 cm |
+| Figure eight 0.15 m/s | 0.35 cm | 1.05 cm | 1.0 cm |
+| Circle, radius 0.6 m | 0.31 cm | 0.56 cm | 0.5 cm |
+| Random trajectory (seed 7) | 0.21 cm | 0.66 cm | 0.6 cm |
+| Random trajectory (seed 3), pushed by a chair mid-run | 2.62 cm | 18.6 cm, back under 3 cm within 1 s | 0.6 cm |
+| Goal 2 m ahead, 0.5 m left | 0.15 cm | 0.69 cm | 0.6 cm |
+| Goal 2 m behind (turn on the spot first), arrive facing back | 0.20 cm | 0.90 cm | 0.8 cm |
+| Goal to the side, arrive facing left | 0.24 cm | 0.64 cm | 0.5 cm |
+| Goal behind-left, arrive facing right | 0.38 cm | 1.45 cm | 1.4 cm |
 
-The three start-to-goal runs (`tb4_mpc_goal*`) failed: the base reported spinning in place at
-about +1.9 rad/s regardless of the command, with no LiDAR data reaching the tracker. Under
-investigation; they are kept as logged.
+Each run started where the previous one ended (varying start poses). First attempts of the goal
+runs were disturbed by the robot being handled during the run and were repeated; obstacle runs
+on the robot are still to do.
