@@ -1,7 +1,7 @@
 """Metrics and figures from tracker CSV logs (Gazebo or the physical robot).
 
     python tools/analyze_logs.py results/gazebo            # summary of every log in a folder
-    python tools/analyze_logs.py ~/smc_logs/figure8_*.csv  # any set of logs
+    python tools/analyze_logs.py ~/mpc_logs/figure8_*.csv  # any set of logs
     python tools/analyze_logs.py results/gazebo --figures docs/figures --prefix gz_
 
 Metrics are computed against the reference the controller was asked to track
@@ -87,7 +87,7 @@ def figures(logs, outdir, prefix):
 
     if "fig8_offset" in logs:
         fig, ax = plt.subplots(figsize=(3.45, 1.9))
-        for n, c, lab in (("fig8_offset", C1, "SMC"), ("fig8_offset_kanayama", C2, "Kanayama")):
+        for n, c, lab in (("fig8_offset", C1, "MPC"),):
             if n in logs:
                 d, _ = logs[n]
                 t = d["t"] - d["t"][0]

@@ -1,8 +1,8 @@
-# Running on the physical TurtleBot3
+# Running the MPC tracker on a physical TurtleBot
 
-This guide takes the package from the simulator to a TurtleBot3 Burger (Waffle / Waffle Pi work
-the same way; set `TURTLEBOT3_MODEL` accordingly). Everything was prepared and tested in Gazebo
-with the stock Burger model; the steps below are what changes on the real robot.
+This guide takes the package from the simulator to a real robot: a TurtleBot 4 / 4 Lite (the
+lab robot, section below) or a TurtleBot3 Burger (sections 0-8; Waffle / Waffle Pi work the same
+way with `TURTLEBOT3_MODEL` set accordingly).
 
 ## TurtleBot 4 / 4 Lite (Create 3 base)
 
@@ -20,11 +20,10 @@ applies; the differences are:
    ros2 topic list | grep -E "odom|scan|cmd_vel"   # a /robotN/ prefix means a namespace (step 4)
    ros2 topic hz /odom ; ros2 topic hz /scan
    ```
-2. **Undock first**, and dock again to charge after the session:
-   ```bash
-   ros2 action send_goal /undock irobot_create_msgs/action/Undock "{}"
-   ros2 action send_goal /dock   irobot_create_msgs/action/Dock   "{}"
-   ```
+2. **Take it off the dock by hand**, and put it back by hand to charge. On the lab robot
+   (TurtleBot 4 Humble image) a dock/undock action sent through the `/robotN` namespace crashed
+   `create3_republisher`, after which odometry, battery and dock topics disappear until
+   `sudo systemctl restart turtlebot4`.
 3. **Check the LiDAR orientation once.** `ros2 run tf2_ros tf2_echo base_link rplidar_link` should
    show a yaw of about +90 deg (1.57 rad). If it differs, pass the measured pose:
    `-p lidar_pose:="[x, y, yaw]"` via an `extra_params` file. Sanity test: hold a box 0.5 m in
@@ -32,16 +31,24 @@ applies; the differences are:
    slow and stop (`stop_distance` 0.30 m) rather than drive into it.
 4. **Namespaced robots:** set `odom_topic`, `scan_topic` and `cmd_vel_topic` (for example
    `/robot1/odom`) in an `extra_params` file.
-5. **Run:**
+5. **Run it on the robot's Raspberry Pi.** The TurtleBot 4 image uses a Fast DDS discovery
+   server; the tracker runs on the Pi itself (it needs only `rclpy` and `numpy`; the QP solver
+   is plain numpy, about 8 ms per step on a Pi 4), which also keeps Wi-Fi out of the loop.
+   Copy the package to `~/mpc_ws/src`, build it, and use a wrapper such as:
    ```bash
-   ros2 launch turtlebot3_smc robot.launch.py robot:=turtlebot4 trajectory:=figure8 size:=0.8 cruise_speed:=0.08 avoidance:=false
-   ros2 service call /smc_tracker/start std_srvs/srv/Trigger
+   source /etc/turtlebot4/setup.bash && source ~/mpc_ws/install/setup.bash
+   export ROS_SUPER_CLIENT=True        # see every endpoint through the discovery server
+   ros2 launch turtlebot_mpc robot.launch.py robot:=turtlebot4 extra_params:=$HOME/mpc_ws/robot1.yaml        trajectory:=figure8 size:=0.8 cruise_speed:=0.08 avoidance:=false
+   ros2 service call /mpc_tracker/start std_srvs/srv/Trigger      # second terminal
    ```
-   The startup log line must read `model=turtlebot4 ... lidar=(-0.040, 0.000, 90 deg)`. All the
-   trajectory and obstacle commands below work the same with `robot:=turtlebot4` added.
-6. **Create 3 safety:** the base refuses to drive backwards more than a few centimetres and stops
-   on bumper or cliff events; both are fine for these forward-moving runs. Obstacles must reach
-   the RPLIDAR scan plane (about 0.2 m above the floor on the Lite).
+   (`robot1.yaml` sets the three `/robot1/...` topics.) The startup line must read
+   `model=turtlebot4 ... delay_steps=4 ... lidar=(-0.040, 0.000, 90 deg)`. All trajectory and
+   obstacle commands below work the same with `robot:=turtlebot4` added. Stop a background launch
+   with `kill` (SIGTERM); the node publishes zero velocity on SIGINT and SIGTERM.
+6. **Create 3 specifics:** the base applies `/cmd_vel` about 0.2 s late (4 control periods,
+   measured from the logs), so `config/turtlebot4.yaml` sets `mpc.delay_steps: 4`; it refuses to
+   drive backwards more than a few centimetres, so `mpc.v_min: 0.0`; it stops on bumper or cliff
+   events. Obstacles must reach the RPLIDAR scan plane (about 0.2 m above the floor on the Lite).
 
 ## 0. What you need
 
@@ -83,9 +90,9 @@ robot does not move, force it with `-p cmd_vel_type:=twist_stamped` or `twist`.
 ## 2. Build the package
 
 ```bash
-mkdir -p ~/smc_ws/src && cd ~/smc_ws/src
-git clone <this repository> turtlebot3-smc     # colcon finds the package inside it
-cd ~/smc_ws && colcon build --packages-select turtlebot3_smc
+mkdir -p ~/mpc_ws/src && cd ~/mpc_ws/src
+git clone <this repository> turtlebot-mpc     # colcon finds the package inside it
+cd ~/mpc_ws && colcon build --packages-select turtlebot_mpc
 source install/setup.bash
 ```
 
@@ -96,11 +103,11 @@ Put the robot on a marked start pose with free space around it. The hardware con
 start frame (x forward, y left) and the figure eight starts at the robot heading forward.
 
 ```bash
-ros2 launch turtlebot3_smc robot.launch.py trajectory:=figure8 size:=0.8 cruise_speed:=0.08 avoidance:=false
-ros2 service call /smc_tracker/start std_srvs/srv/Trigger
+ros2 launch turtlebot_mpc robot.launch.py trajectory:=figure8 size:=0.8 cruise_speed:=0.08 avoidance:=false
+ros2 service call /mpc_tracker/start std_srvs/srv/Trigger
 ```
 
-Stop at any time with `ros2 service call /smc_tracker/stop std_srvs/srv/Trigger` (or Ctrl-C,
+Stop at any time with `ros2 service call /mpc_tracker/stop std_srvs/srv/Trigger` (or Ctrl-C,
 which publishes a zero command on shutdown). Keep the TurtleBot3 power switch within reach.
 
 What to check:
@@ -108,7 +115,7 @@ What to check:
 * the robot moves forward first (if it turns the wrong way, check the odometry sign conventions
   and that only one node publishes `/cmd_vel`);
 * the log line `publishing TwistStamped|Twist on /cmd_vel` matches step 1;
-* the log CSV appears in `~/smc_logs/`.
+* the log CSV appears in `~/mpc_logs/`.
 
 Then raise `cruise_speed` to 0.12-0.15 m/s.
 
@@ -116,18 +123,18 @@ Then raise `cruise_speed` to 0.12-0.15 m/s.
 
 ```bash
 # circle of radius 0.8 m that starts at the robot (centre 0.8 m to its left)
-ros2 launch turtlebot3_smc robot.launch.py trajectory:=circle radius:=0.8 cy:=0.8
+ros2 launch turtlebot_mpc robot.launch.py trajectory:=circle radius:=0.8 cy:=0.8
 # goal 2 m ahead and 0.5 m to the left, arriving with heading 0
-ros2 launch turtlebot3_smc robot.launch.py trajectory:=goal goal_x:=2.0 goal_y:=0.5 goal_yaw:=0.0
+ros2 launch turtlebot_mpc robot.launch.py trajectory:=goal goal_x:=2.0 goal_y:=0.5 goal_yaw:=0.0
 # random smooth trajectory inside [-1.2, 1.2]^2 m around the start (change the seed for another)
-ros2 launch turtlebot3_smc robot.launch.py trajectory:=random seed:=7
+ros2 launch turtlebot_mpc robot.launch.py trajectory:=random seed:=7
 ```
 
 Varying initial poses: start the robot anywhere. To place the shapes in a fixed floor frame
 instead of the start frame, write a small YAML file and pass it with `extra_params:=floor.yaml`:
 
 ```yaml
-smc_tracker:
+mpc_tracker:
   ros__parameters:
     relative_to_start: false
     odom_to_world: [0.40, -0.25, 1.57]   # robot pose in the floor frame at bringup (x, y, yaw)
@@ -142,8 +149,8 @@ again, before each run: odometry starts at zero when the bringup starts.)
 Enable avoidance (default) and place obstacles on or next to the path:
 
 ```bash
-ros2 launch turtlebot3_smc robot.launch.py trajectory:=goal goal_x:=2.5 goal_y:=0.0
-ros2 service call /smc_tracker/start std_srvs/srv/Trigger
+ros2 launch turtlebot_mpc robot.launch.py trajectory:=goal goal_x:=2.5 goal_y:=0.0
+ros2 service call /mpc_tracker/start std_srvs/srv/Trigger
 ```
 
 A good first test is a single box 1.2 m ahead on the straight line to the goal, then a second one
@@ -164,7 +171,7 @@ Notes for the real LiDAR:
 The log contains the commanded and measured quantities at the control rate:
 
 ```bash
-python3 tools/analyze_logs.py ~/smc_logs/*.csv --figures hw_figures --prefix hw_
+python3 tools/analyze_logs.py ~/mpc_logs/*.csv --figures hw_figures --prefix hw_
 ```
 
 The tracking error in the log is measured against odometry, so it does not include odometry drift.
@@ -178,10 +185,12 @@ Repeat each run 3-5 times and report mean and spread.
 |---|---|---|
 | `cruise_speed` | 0.12 (hardware) | top speed along the trajectory |
 | `margin` | 0.75 | fraction of the wheel limit the trajectory may use; the rest is control authority |
-| `smc.q1`, `smc.q2` | 1.2, 2.5 | proportional reaching rates; larger = faster but more aggressive |
-| `smc.p1`, `smc.p2` | 0.04, 0.35 | switching gains; must exceed the disturbance bound |
-| `smc.phi1`, `smc.phi2` | 0.03, 0.08 | boundary layers; smaller = tighter but more chattering |
-| `smc.lam1`, `smc.lam2` | 0.6, 0.8 | integral action on the sliding variables (0 disables) |
+| `mpc.horizon`, `mpc.dt` | 15, 0.1 s | prediction horizon (1.5 s); longer = smoother, slower to solve |
+| `mpc.q_lat`, `mpc.q_long`, `mpc.q_th` | 200, 80, 3 | cross-track, along-track and heading error weights |
+| `mpc.rd_v`, `mpc.rd_w` | 20, 0.6 | input-rate weights; larger = smoother commands |
+| `mpc.delay_steps` | 1 (TurtleBot 4: 4) | command latency the MPC predicts through |
+| `mpc.dist_gain` | 0.04 | offset-free disturbance observer (0 disables) |
+| `mpc.v_min` | -max_linear (TurtleBot 4: 0) | lowest forward speed the MPC may plan |
 | `avoid.r_safe` | 0.30 | clearance of the reference from obstacle points |
 | `stop_distance` / `slow_distance` | 0.22 / 0.45 | forward safety corridor |
 | `e_replan` | 0.40 | tracking error that triggers re-planning back onto the path |
@@ -194,6 +203,7 @@ Repeat each run 3-5 times and report mean and spread.
 | Robot does not move, no errors | `/cmd_vel` type mismatch; set `cmd_vel_type` explicitly |
 | `odometry stale, holding` | network latency or clock skew; check `ros2 topic hz /odom`, use NTP/chrony on both machines |
 | `scan stale, holding` | LiDAR driver not running, or `scan_timeout` too strict for the network |
-| Robot oscillates on straight lines | wheel slip on a smooth floor; increase `smc.phi2` to 0.12 or reduce `smc.q2` |
+| Robot weaves or oscillates | command latency larger than `mpc.delay_steps`: estimate it from the log (lag between `w` and `w_odom`) and set it; or raise `mpc.rd_w` |
+| Steady sideways offset | disturbance observer off or too slow; check `d_v`, `d_w` in the log, raise `mpc.dist_gain` to 0.08 |
 | Robot stops in front of every obstacle | `avoid.r_safe` too large for the space, or obstacles closer together than 2 r_safe |
 | Final position off by several cm | odometry drift; measure on the floor (section 6) and reduce speed |

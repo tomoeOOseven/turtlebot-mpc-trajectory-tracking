@@ -1,9 +1,21 @@
-"""Reproduce every simulation figure and table of the report.
+"""Simulation evaluation of the MPC trajectory tracker.
 
     python simulation/run_experiments.py            # all experiments
-    python simulation/run_experiments.py --quick    # fewer Monte-Carlo trials
+    python simulation/run_experiments.py --quick    # fewer seeds / trials
 
 Figures -> docs/figures/*.pdf, numbers -> results/sim/metrics.json
+
+Experiments
+  1. initial error   offset start on the figure eight: convergence, inputs vs limits
+  2. disturbances    wheel slip, velocity/yaw bias, combined; with and without the
+                     offset-free disturbance observer
+  3. command delay   1..6 control periods of latency (TurtleBot 4 limits; the Create 3
+                     measured about 4), with and without the delay model
+  4. constraints     aggressive reference: actuator limits hold in the raw MPC output
+  5. horizon         prediction horizon N vs tracking error and solve time
+  6. obstacles       the three arena scenarios (MPC + lateral-offset governor)
+  7. Monte Carlo     random start/goal/trajectory, random obstacles and disturbances
+  8. computation     QP solve time and iterations
 """
 import argparse
 import json
@@ -19,17 +31,18 @@ import matplotlib.pyplot as plt  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+sys.path.insert(0, os.path.join(HERE, "..", "turtlebot_mpc"))
 from simulator import Disturbance, World, arena, metrics, simulate  # noqa: E402
 from scenarios import ARENA_HALF, OBSTACLES, SCENARIOS  # noqa: E402
-from turtlebot3_smc.controllers import (KanayamaController, SMCGains,  # noqa: E402
-                                        SlidingModeController)
-from turtlebot3_smc.robot import limits_for  # noqa: E402
-from turtlebot3_smc.tracker import TrackerParams  # noqa: E402
-from turtlebot3_smc.trajectory import build_trajectory  # noqa: E402
+from turtlebot_mpc.mpc import MPCController, MPCParams  # noqa: E402
+from turtlebot_mpc.robot import body_to_wheels, limits_for  # noqa: E402
+from turtlebot_mpc.tracker import TrackerParams  # noqa: E402
+from turtlebot_mpc.trajectory import build_trajectory  # noqa: E402
 
 FIG = os.path.join(HERE, "..", "docs", "figures")
 RES = os.path.join(HERE, "..", "results", "sim")
 LIM = limits_for("burger")
+TB4 = limits_for("turtlebot4")
 
 # palette (validated categorical order) and inks
 C1, C2, C3, C4 = "#2a78d6", "#eb6834", "#1baf7a", "#eda100"
@@ -44,18 +57,28 @@ plt.rcParams.update({
     "font.family": "DejaVu Sans", "savefig.bbox": "tight", "savefig.pad_inches": 0.02,
 })
 
+DIST = {
+    "none": Disturbance(),
+    "slip": Disturbance(slip_left=0.20),
+    "bias": Disturbance(v_bias=0.02, w_bias=0.25),
+    "combined": Disturbance(slip_left=0.15, slip_right=0.05, v_bias=0.02, w_bias=0.2,
+                            w_amp=0.3, w_freq=0.3),
+}
+TRACKER_KEYS = ("e_replan", "align_threshold")
+
+
+def mpc(lim=LIM, **kw):
+    return MPCController(MPCParams(**kw), lim)
+
 
 def world_for(name):
     return World(circles=list(OBSTACLES), segments=arena(*ARENA_HALF)) if name == "arena" else World()
 
 
-TRACKER_KEYS = ("e_replan", "align_threshold")
-
-
-def make_traj(kind, params, start):
+def make_traj(kind, params, start, lim=LIM):
     p = {k: v for k, v in params.items() if k not in TRACKER_KEYS}
     con = p.pop("connector", True)
-    return build_trajectory(kind, start, LIM, p, connector=con)
+    return build_trajectory(kind, start, lim, p, connector=con)
 
 
 def tracker_params(params, **kw):
@@ -77,82 +100,6 @@ def save(fig, name):
     plt.close(fig)
 
 
-SMC_NO_I = SMCGains(lam1=0.0, lam2=0.0)
-DIST = {
-    "none": Disturbance(),
-    "slip": Disturbance(slip_left=0.20),
-    "bias": Disturbance(v_bias=0.02, w_bias=0.25),
-    "combined": Disturbance(slip_left=0.15, slip_right=0.05, v_bias=0.02, w_bias=0.2,
-                            w_amp=0.3, w_freq=0.3),
-}
-
-
-def controllers():
-    return {"Kanayama": lambda: KanayamaController(),
-            "SMC (no integral)": lambda: SlidingModeController(SMC_NO_I),
-            "SMC": lambda: SlidingModeController()}
-
-
-# --------------------------------------------------------------------------
-def exp_initial_error(out):
-    kind, params, start, wname = SCENARIOS["fig8_offset"]
-    tr = make_traj(kind, params, start)
-    runs = {}
-    for name, mk in controllers().items():
-        d, info = simulate(tr, start, mk(), tracker_params(params), dist=DIST["none"])
-        runs[name] = d
-    out["initial_error"] = {n: {**metrics(d, 10.0), "t_settle_5cm": settle_time(d, 0.05)}
-                            for n, d in runs.items()}
-
-    fig, axs = plt.subplots(1, 2, figsize=(7.0, 2.5), gridspec_kw={"width_ratios": [1.25, 1]})
-    ax = axs[0]
-    ax.plot(tr.path_xy[:, 0], tr.path_xy[:, 1], "--", color=INK2, lw=0.9, label="desired")
-    ax.plot(runs["Kanayama"]["x_true"], runs["Kanayama"]["y_true"], color=C2, label="Kanayama")
-    ax.plot(runs["SMC"]["x_true"], runs["SMC"]["y_true"], color=C1, label="SMC")
-    ax.plot(*start[:2], "o", color=INK, ms=4)
-    ax.annotate("start", start[:2], xytext=(4, -9), textcoords="offset points", color=INK2, fontsize=7)
-    ax.set_aspect("equal")
-    ax.set_xlabel("x [m]")
-    ax.set_ylabel("y [m]")
-    ax.legend(loc="upper left", ncol=3, bbox_to_anchor=(0, 1.15))
-    ax = axs[1]
-    for n, c, ls in (("Kanayama", C2, "-"), ("SMC (no integral)", C3, "--"), ("SMC", C1, "-")):
-        d = runs[n]
-        m = d["phase"] == 1
-        e = np.hypot(d["xr"] - d["x_true"], d["yr"] - d["y_true"])
-        ax.plot(d["t"][m], e[m], color=c, ls=ls, label=n)
-    ax.set_yscale("log")
-    ax.set_ylim(5e-4, 2)
-    ax.set_xlabel("time [s]")
-    ax.set_ylabel("position error [m]")
-    ax.legend(loc="upper right")
-    save(fig, "initial_error")
-
-    # sliding variables and wheel speeds for the SMC run
-    d = runs["SMC"]
-    fig, axs = plt.subplots(1, 2, figsize=(7.0, 2.1))
-    ax = axs[0]
-    ax.plot(d["t"], d["s1"], color=C1, label=r"$s_1 = x_e$ [m]")
-    ax.plot(d["t"], d["s2"], color=C2, ls="--", label=r"$s_2$ [rad]")
-    ax.axhspan(-0.03, 0.03, color=C1, alpha=0.08, lw=0)
-    ax.set_xlim(0, 15)
-    ax.set_xlabel("time [s]")
-    ax.set_ylabel("sliding variable")
-    ax.legend(loc="upper right")
-    ax = axs[1]
-    ax.plot(d["t"], d["vl"], color=C1, label="left wheel")
-    ax.plot(d["t"], d["vr_wheel"], color=C2, ls="--", label="right wheel")
-    for s in (-1, 1):
-        ax.axhline(s * LIM.max_wheel_speed, color=INK2, lw=0.8, ls=":")
-    ax.text(0.5, LIM.max_wheel_speed + 0.01, "wheel limit", color=INK2, fontsize=7)
-    ax.set_ylim(-0.26, 0.28)
-    ax.set_xlim(0, 15)
-    ax.set_xlabel("time [s]")
-    ax.set_ylabel("wheel rim speed [m/s]")
-    ax.legend(loc="lower right")
-    save(fig, "sliding_wheels")
-
-
 def settle_time(d, tol):
     m = d["phase"] == 1
     d = {k: v[m] for k, v in d.items()}
@@ -161,57 +108,162 @@ def settle_time(d, tol):
     return float(d["t"][above[-1]]) if len(above) else 0.0
 
 
+def limit_stats(d, lim):
+    """Raw MPC output against the actuator limits, over the tracking phase."""
+    m = d["phase"] == 1
+    vl, vr = body_to_wheels(d["v_raw"][m], d["w_raw"][m], lim)
+    wheel = np.maximum(np.abs(vl), np.abs(vr))
+    return {"raw_violation": float(np.mean((wheel > lim.max_wheel_speed + 1e-4)
+                                           | (np.abs(d["w_raw"][m]) > lim.max_angular + 1e-4))),
+            "wheel_at_limit": float(np.mean(wheel > 0.98 * lim.max_wheel_speed)),
+            "max_wheel": float(wheel.max()), "shaper_scaled": float(np.mean(d["sat"][m] > 1 + 1e-6))}
+
+
 # --------------------------------------------------------------------------
-def exp_robustness(out, seeds):
+def exp_initial_error(out):
+    kind, params, start, _ = SCENARIOS["fig8_offset"]
+    tr = make_traj(kind, params, start)
+    d, info = simulate(tr, start, mpc(), tracker_params(params), dist=DIST["none"])
+    out["initial_error"] = {**metrics(d, 10.0), "t_settle_5cm": settle_time(d, 0.05),
+                            "t_settle_1cm": settle_time(d, 0.01), **limit_stats(d, LIM)}
+
+    fig, axs = plt.subplots(1, 2, figsize=(7.0, 2.5), gridspec_kw={"width_ratios": [1.25, 1]})
+    ax = axs[0]
+    ax.plot(tr.path_xy[:, 0], tr.path_xy[:, 1], "--", color=INK2, lw=0.9, label="desired")
+    ax.plot(d["x_true"], d["y_true"], color=C1, label="robot (MPC)")
+    ax.plot(*start[:2], "o", color=INK, ms=4)
+    ax.annotate("start", start[:2], xytext=(4, -9), textcoords="offset points", color=INK2, fontsize=7)
+    ax.set_aspect("equal")
+    ax.set_xlabel("x [m]")
+    ax.set_ylabel("y [m]")
+    ax.legend(loc="upper left", ncol=2, bbox_to_anchor=(0, 1.15))
+    ax = axs[1]
+    m = d["phase"] == 1
+    ax.plot(d["t"][m], np.hypot(d["xr"] - d["x_true"], d["yr"] - d["y_true"])[m], color=C1)
+    ax.axhline(0.01, color=INK2, lw=0.8, ls=":")
+    ax.text(d["t"][m][-1], 0.012, "1 cm", color=INK2, fontsize=7, ha="right")
+    ax.set_yscale("log")
+    ax.set_ylim(5e-4, 2)
+    ax.set_xlabel("time [s]")
+    ax.set_ylabel("position error [m]")
+    save(fig, "initial_error")
+
+    fig, axs = plt.subplots(1, 2, figsize=(7.0, 2.1))
+    axs[0].plot(d["t"], d["vl"], color=C1, label="left wheel")
+    axs[0].plot(d["t"], d["vr_wheel"], color=C2, ls="--", label="right wheel")
+    for s in (-1, 1):
+        axs[0].axhline(s * LIM.max_wheel_speed, color=INK2, lw=0.8, ls=":")
+    axs[0].text(0.5, LIM.max_wheel_speed + 0.01, "wheel limit", color=INK2, fontsize=7)
+    axs[0].set_ylim(-0.26, 0.28)
+    axs[0].set_xlim(0, 15)
+    axs[0].set_xlabel("time [s]")
+    axs[0].set_ylabel("wheel rim speed [m/s]")
+    axs[0].legend(loc="lower right")
+    axs[1].plot(d["t"][m], d["w_raw"][m], color=C1, lw=1.0)
+    for s in (-1, 1):
+        axs[1].axhline(s * LIM.max_angular, color=INK2, lw=0.8, ls=":")
+    axs[1].set_xlim(0, 15)
+    axs[1].set_xlabel("time [s]")
+    axs[1].set_ylabel(r"$\omega$ from the MPC [rad/s]")
+    save(fig, "inputs")
+
+
+# --------------------------------------------------------------------------
+def exp_disturbances(out, seeds):
     tr = make_traj("figure8", {"size": 1.5}, (0.0, 0.0, math.pi / 4))
+    variants = {"MPC": lambda: mpc(), "MPC without observer": lambda: mpc(dist_gain=0.0)}
     table = {}
     for dn, dist in DIST.items():
         table[dn] = {}
-        for cn, mk in controllers().items():
-            ms = []
-            for sd in range(seeds):
-                d, _ = simulate(tr, (0.0, 0.0, math.pi / 4), mk(), TrackerParams(), dist=dist, seed=sd)
-                ms.append(metrics(d, 5.0))
-            table[dn][cn] = {k: float(np.mean([m[k] for m in ms])) for k in ms[0]}
-    out["robustness"] = table
+        for vn, mk in variants.items():
+            ms = [metrics(simulate(tr, (0.0, 0.0, math.pi / 4), mk(), TrackerParams(), dist=dist,
+                                   seed=sd)[0], 5.0) for sd in range(seeds)]
+            table[dn][vn] = {k: float(np.mean([m[k] for m in ms])) for k in ms[0]}
+    out["disturbances"] = table
 
-    # time history under the combined disturbance
-    fig, axs = plt.subplots(1, 2, figsize=(7.0, 2.1))
-    for cn, c, ls in (("Kanayama", C2, "-"), ("SMC (no integral)", C3, "--"), ("SMC", C1, "-")):
-        d, _ = simulate(tr, (0.0, 0.0, math.pi / 4), controllers()[cn](), TrackerParams(),
-                        dist=DIST["combined"], seed=1)
+    fig, axs = plt.subplots(1, 3, figsize=(7.0, 2.1))
+    for vn, c, ls in (("MPC without observer", C2, "--"), ("MPC", C1, "-")):
+        d, _ = simulate(tr, (0.0, 0.0, math.pi / 4), variants[vn](), TrackerParams(),
+                        dist=DIST["bias"], seed=1)
         m = d["phase"] == 1
-        axs[0].plot(d["t"][m], 100 * d["ye"][m], color=c, ls=ls, label=cn)
-        axs[1].plot(d["t"][m], np.degrees(d["the"][m]), color=c, ls=ls, label=cn)
+        axs[0].plot(d["t"][m], 100 * d["ye"][m], color=c, ls=ls, label=vn)
+        axs[1].plot(d["t"][m], np.degrees(d["the"][m]), color=c, ls=ls, label=vn)
+        if vn == "MPC":
+            axs[2].plot(d["t"][m], d["d_w"][m], color=C1, label=r"estimate $\hat d_\omega$")
+            axs[2].axhline(DIST["bias"].w_bias, color=INK2, ls=":", lw=0.8)
+            axs[2].text(1, DIST["bias"].w_bias + 0.01, "true yaw bias", color=INK2, fontsize=7)
     axs[0].set_ylabel(r"lateral error $y_e$ [cm]")
     axs[1].set_ylabel(r"heading error $\theta_e$ [deg]")
+    axs[2].set_ylabel(r"yaw-rate disturbance [rad/s]")
     for ax in axs:
         ax.set_xlabel("time [s]")
-    axs[0].legend(loc="lower left", ncol=3, bbox_to_anchor=(0, 1.0))
-    save(fig, "robustness")
+    axs[0].legend(loc="lower left", ncol=2, bbox_to_anchor=(0, 1.0))
+    save(fig, "disturbances")
 
 
 # --------------------------------------------------------------------------
-def exp_chattering(out):
-    tr = make_traj("figure8", {"size": 1.5}, (0.0, 0.0, math.pi / 4))
-    res, traces = {}, {}
-    for mode in ("sign", "sat", "tanh"):
-        g = SMCGains(mode=mode)
-        d, _ = simulate(tr, (0.0, 0.0, math.pi / 4), SlidingModeController(g), TrackerParams(),
-                        dist=DIST["combined"], seed=2)
-        res[mode] = metrics(d, 5.0)
-        traces[mode] = d
-    out["chattering"] = res
-    fig, ax = plt.subplots(figsize=(3.45, 1.9))
-    for mode, c, ls, lab in (("sign", C2, "-", "sign (no boundary layer)"),
-                             ("sat", C1, "-", "sat (boundary layer)")):
-        d = traces[mode]
-        m = (d["t"] > 20) & (d["t"] < 26)
-        ax.plot(d["t"][m], d["w"][m], color=c, ls=ls, lw=1.0, label=lab)
-    ax.set_xlabel("time [s]")
-    ax.set_ylabel(r"$\omega$ command [rad/s]")
+def exp_delay(out, seeds):
+    """TurtleBot 4 figure eight (hardware run settings) under growing command latency."""
+    tr = build_trajectory("figure8", (0, 0, 0), TB4,
+                          {"size": 0.8, "rotation": -0.785398, "cruise_speed": 0.12})
+    variants = {"MPC without delay model": lambda dl: mpc(TB4, delay_steps=1, v_min=0.0),
+                "MPC": lambda dl: mpc(TB4, delay_steps=dl, v_min=0.0)}
+    delays = [1, 2, 3, 4, 5, 6]
+    table = {n: {} for n in variants}
+    for n, mk in variants.items():
+        for dl in delays:
+            ms = [metrics(simulate(tr, (0, 0, 0), mk(dl), TrackerParams(avoidance=False),
+                                   dist=Disturbance(delay=dl, w_gain=1.12, lag=0.03), limits=TB4,
+                                   seed=sd)[0], 0.0) for sd in range(seeds)]
+            table[n][dl] = {"rms_pos": float(np.mean([m["rms_pos"] for m in ms])),
+                            "max_pos": float(np.mean([m["max_pos"] for m in ms]))}
+    out["delay"] = table
+    fig, ax = plt.subplots(figsize=(3.45, 2.2))
+    for n, c, ls in (("MPC without delay model", C2, "--"), ("MPC", C1, "-")):
+        ax.plot([0.05 * dl for dl in delays], [100 * table[n][dl]["rms_pos"] for dl in delays],
+                "o", ms=3, color=c, ls=ls, label=n)
+    ax.axvline(0.20, color=INK2, lw=0.8, ls=":")
+    ax.text(0.205, 0.25, "Create 3", color=INK2, fontsize=7, rotation=90, va="bottom")
+    ax.set_yscale("log")
+    ax.set_xlabel("command latency [s]")
+    ax.set_ylabel("RMS position error [cm]")
     ax.legend(loc="lower left", bbox_to_anchor=(0, 1.0), ncol=1)
-    save(fig, "chattering")
+    save(fig, "delay")
+
+
+# --------------------------------------------------------------------------
+def exp_constraints(out):
+    """Reference at 90 % of the wheel limit from an offset start: limits must hold."""
+    tr = build_trajectory("figure8", (0.0, 0.0, math.pi / 4), LIM,
+                          {"size": 1.5, "margin": 0.9, "cruise_speed": 0.22})
+    d, info = simulate(tr, (-0.3, 0.2, math.pi / 4 + 0.5), mpc(), TrackerParams(),
+                       dist=DIST["slip"], seed=0)
+    out["constraints"] = {**metrics(d, 5.0), **limit_stats(d, LIM), "done": info["done"]}
+
+
+# --------------------------------------------------------------------------
+def exp_horizon(out):
+    kind, params, start, _ = SCENARIOS["fig8_offset"]
+    tr = make_traj(kind, params, start)
+    res = {}
+    for n in (5, 10, 15, 20, 30):
+        d, _ = simulate(tr, start, mpc(horizon=n), tracker_params(params), dist=DIST["combined"],
+                        seed=1)
+        m = d["phase"] == 1
+        res[n] = {**metrics(d, 10.0), "t_settle_5cm": settle_time(d, 0.05),
+                  "ms_median": float(np.median(d["qp_ms"][m])),
+                  "iter_median": float(np.median(d["qp_iter"][m]))}
+    out["horizon"] = res
+    fig, ax = plt.subplots(figsize=(3.45, 2.0))
+    ns = sorted(res)
+    ax.plot([n * 0.1 for n in ns], [100 * res[n]["rms_pos"] for n in ns], "o-", ms=3, color=C1)
+    ax.set_xlabel("prediction horizon [s]")
+    ax.set_ylabel("RMS position error [cm]", color=C1)
+    ax2 = ax.twinx()
+    ax2.plot([n * 0.1 for n in ns], [res[n]["ms_median"] for n in ns], "s--", ms=3, color=C2)
+    ax2.set_ylabel("median solve time [ms]", color=C2)
+    ax2.grid(False)
+    save(fig, "horizon")
 
 
 # --------------------------------------------------------------------------
@@ -224,8 +276,7 @@ def exp_obstacles(out):
         kind, params, start, wname = SCENARIOS[n]
         tr = make_traj(kind, params, start)
         w = world_for(wname)
-        d, info = simulate(tr, start, SlidingModeController(), TrackerParams(), world=w,
-                           dist=DIST["slip"], seed=0)
+        d, info = simulate(tr, start, mpc(), TrackerParams(), world=w, dist=DIST["slip"], seed=0)
         res[n] = {"collided": info["collided"], "min_clearance": info["min_clearance"],
                   "done": info["done"], "time": info["t_end"], "nominal_time": tr.duration,
                   "max_offset": float(np.max(np.abs(d["d"]))),
@@ -242,15 +293,12 @@ def exp_obstacles(out):
         ax.set_xlabel("x [m]")
     axs[0].set_ylabel("y [m]")
     axs[0].legend(loc="lower left", ncol=3, bbox_to_anchor=(0, 1.1))
-
-    # the same figure eight without avoidance
     kind, params, start, wname = SCENARIOS["fig8_obstacles"]
     tr = make_traj(kind, params, start)
-    d, info = simulate(tr, start, SlidingModeController(), TrackerParams(avoidance=False),
-                       world=world_for(wname), dist=DIST["slip"], seed=0)
+    d, info = simulate(tr, start, mpc(), TrackerParams(avoidance=False), world=world_for(wname),
+                       dist=DIST["slip"], seed=0)
     res["fig8_obstacles_noavoid"] = {"collided": info["collided"], "done": info["done"],
-                                     "min_clearance": info["min_clearance"],
-                                     "time": info["t_end"], "nominal_time": tr.duration}
+                                     "min_clearance": info["min_clearance"]}
     out["obstacles"] = res
     save(fig, "obstacles_sim")
 
@@ -294,29 +342,28 @@ def exp_monte_carlo(out, trials):
         w = random_world(rng, np.array(start), g2)
         dist = Disturbance(slip_left=rng.uniform(0, 0.15), slip_right=rng.uniform(0, 0.15),
                            w_bias=rng.uniform(-0.15, 0.15), v_bias=rng.uniform(-0.01, 0.01))
-        d, info = simulate(tr, start, SlidingModeController(), TrackerParams(), world=w, dist=dist,
-                           seed=i, t_max=tr.duration * 2.5 + 30)
+        d, info = simulate(tr, start, mpc(), TrackerParams(), world=w, dist=dist, seed=i,
+                           t_max=tr.duration * 2.5 + 30)
         fin = float(np.hypot(d["x_true"][-1] - tr.path_xy[-1, 0], d["y_true"][-1] - tr.path_xy[-1, 1]))
         rows.append({"kind": kind, "collided": info["collided"], "done": info["done"],
                      "min_clearance": info["min_clearance"], "final_error": fin,
                      "time_ratio": info["t_end"] / tr.duration,
                      "path_blocked": bool(np.any(d["blocked"] > 0)),
-                     "rms_pos": metrics(d)["rms_pos"]})
-    n = len(rows)
+                     "replans": int(d["replans"][-1]), "rms_pos": metrics(d)["rms_pos"]})
     for r in rows:   # success = reached the end of the trajectory, without collision
         r["success"] = bool(r["done"] and not r["collided"] and r["final_error"] < 0.10)
     ok = [r for r in rows if r["success"]]
     out["monte_carlo"] = {
-        "trials": n,
-        "success": len(ok),
+        "trials": len(rows), "success": len(ok),
         "collisions": sum(r["collided"] for r in rows),
         "not_finished": sum(not r["success"] and not r["collided"] for r in rows),
-        "stopped_blocked": sum((not r["success"]) and r["path_blocked"] for r in rows),
         "with_blocked_episode": sum(r["path_blocked"] for r in rows),
+        "with_replan": sum(r["replans"] > 0 for r in rows),
         "min_clearance_min": float(min(r["min_clearance"] for r in rows)),
         "min_clearance_median": float(np.median([r["min_clearance"] for r in rows])),
         "final_error_median": float(np.median([r["final_error"] for r in ok])) if ok else None,
         "final_error_p95": float(np.percentile([r["final_error"] for r in ok], 95)) if ok else None,
+        "rms_median": float(np.median([r["rms_pos"] for r in ok])) if ok else None,
         "time_ratio_median": float(np.median([r["time_ratio"] for r in ok])) if ok else None,
         "rows": rows,
     }
@@ -334,20 +381,37 @@ def exp_monte_carlo(out, trials):
 
 
 # --------------------------------------------------------------------------
+def exp_computation(out):
+    res = {}
+    for name, lim, delay, size in (("burger", LIM, 1, 1.5), ("turtlebot4", TB4, 4, 0.8)):
+        tr = build_trajectory("figure8", (0, 0, 0), lim,
+                              {"size": size, "rotation": -0.785398, "cruise_speed": 0.12})
+        d, _ = simulate(tr, (0, 0, 0), mpc(lim, delay_steps=delay), TrackerParams(avoidance=False),
+                        dist=Disturbance(delay=delay), limits=lim)
+        m = d["phase"] == 1
+        ms, it = d["qp_ms"][m], d["qp_iter"][m]
+        res[name] = {"ms_median": float(np.median(ms)), "ms_p99": float(np.percentile(ms, 99)),
+                     "ms_max": float(ms.max()), "iter_median": float(np.median(it)),
+                     "iter_max": float(it.max())}
+    out["computation_laptop"] = res
+
+
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--quick", action="store_true")
     a = ap.parse_args()
     os.makedirs(RES, exist_ok=True)
     out = {}
-    exp_initial_error(out)
-    print("initial error done", flush=True)
-    exp_robustness(out, seeds=3 if a.quick else 10)
-    print("robustness done", flush=True)
-    exp_chattering(out)
-    exp_obstacles(out)
-    print("obstacles done", flush=True)
-    exp_monte_carlo(out, trials=20 if a.quick else 100)
+    for name, fn in (("initial error", lambda: exp_initial_error(out)),
+                     ("disturbances", lambda: exp_disturbances(out, 3 if a.quick else 10)),
+                     ("delay", lambda: exp_delay(out, 2 if a.quick else 5)),
+                     ("constraints", lambda: exp_constraints(out)),
+                     ("horizon", lambda: exp_horizon(out)),
+                     ("obstacles", lambda: exp_obstacles(out)),
+                     ("monte carlo", lambda: exp_monte_carlo(out, 20 if a.quick else 100)),
+                     ("computation", lambda: exp_computation(out))):
+        fn()
+        print(name, "done", flush=True)
     with open(os.path.join(RES, "metrics.json"), "w") as f:
         json.dump(out, f, indent=1)
     mc = dict(out["monte_carlo"])

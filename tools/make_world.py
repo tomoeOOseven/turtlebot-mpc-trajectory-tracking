@@ -58,4 +58,4 @@ def main(out):
 
 if __name__ == "__main__":
     main(sys.argv[1] if len(sys.argv) > 1 else
-         os.path.join(HERE, "..", "turtlebot3_smc", "worlds", "smc_arena.world"))
+         os.path.join(HERE, "..", "turtlebot_mpc", "worlds", "arena.world"))

@@ -1,0 +1,26 @@
+# TurtleBot 4 / 4 Lite (iRobot Create 3 base + RPLIDAR A1). Loaded on top of hardware.yaml:
+#   ros2 launch turtlebot_mpc robot.launch.py robot:=turtlebot4 ...
+mpc_tracker:
+  ros__parameters:
+    robot_model: turtlebot4
+    cmd_vel_type: auto          # Create 3 on Humble: Twist; on Jazzy: TwistStamped
+    # With a namespaced robot (e.g. /robot1) prefix all three topics.
+    odom_topic: /odom
+    scan_topic: /scan
+    cmd_vel_topic: /cmd_vel
+    # LiDAR pose [x, y, yaw] in base_link. Default matches the stock TurtleBot 4 (turned +90 deg);
+    # check with: ros2 run tf2_ros tf2_echo base_link rplidar_link
+    lidar_pose: [-0.04, 0.0, 1.5707963]
+    # Ignore hits on the robot itself (standoffs around the LiDAR, the 0.342 m shell).
+    self_filter_radius: 0.22
+    # Footprint is 0.35 m wide, so keep more room in front than on the Burger.
+    stop_distance: 0.30
+    slow_distance: 0.55
+    avoid.r_safe: 0.38          # radius 0.175 m -> passes about 0.2 m from obstacle surfaces
+    # The Create 3 applies /cmd_vel about 0.2 s late (measured on robot1: 4 control periods,
+    # Gazebo 1-2). The MPC predicts through the commands still in flight.
+    mpc.delay_steps: 4
+    # The Create 3 refuses to reverse more than a few cm (safety_override: none), so the
+    # MPC plans forward motion only.
+    mpc.v_min: 0.0
+    cruise_speed: 0.12

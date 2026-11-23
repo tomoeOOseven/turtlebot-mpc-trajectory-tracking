@@ -3,7 +3,7 @@
 
 Run inside the ROS 2 environment (WSL / Ubuntu 22.04, Humble):
     bash tools/build_ws.sh
-    source ~/smc_ws/install/setup.bash
+    source ~/mpc_ws/install/setup.bash
     python3 tools/run_gazebo_suite.py [scenario ...]
 Logs land in results/gazebo/<scenario>.csv (+ _path.csv).
 """
@@ -21,11 +21,11 @@ sys.path.insert(0, os.path.join(REPO, "simulation"))
 from scenarios import SCENARIOS  # noqa: E402
 
 OUT = os.path.join(REPO, "results", "gazebo")
-LOG_TMP = os.path.expanduser("~/smc_logs/suite")
+LOG_TMP = os.path.expanduser("~/mpc_logs/suite")
 
 
 def yaml_for(params):
-    lines = ["smc_tracker:", "  ros__parameters:"]
+    lines = ["mpc_tracker:", "  ros__parameters:"]
     for k, v in params.items():
         if k == "connector":
             k, v = "use_connector", v
@@ -40,13 +40,13 @@ def yaml_for(params):
 
 
 def cleanup():
-    subprocess.run("pkill -9 -f gzserver; pkill -9 -f gzclient; pkill -9 -f smc_tracker; "
+    subprocess.run("pkill -9 -f gzserver; pkill -9 -f gzclient; pkill -9 -f mpc_tracker; "
                    "pkill -9 -f robot_state_publisher", shell=True,
                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     time.sleep(2)
 
 
-def run(name, controller="smc", avoidance=True, suffix=""):
+def run(name, avoidance=True, suffix=""):
     kind, params, start, world = SCENARIOS[name]
     run_name = name + suffix
     os.makedirs(LOG_TMP, exist_ok=True)
@@ -54,9 +54,9 @@ def run(name, controller="smc", avoidance=True, suffix=""):
     with tempfile.NamedTemporaryFile("w", suffix=".yaml", delete=False) as f:
         f.write(yaml_for(params))
         extra = f.name
-    cmd = ["ros2", "launch", "turtlebot3_smc", "sim.launch.py",
+    cmd = ["ros2", "launch", "turtlebot_mpc", "sim.launch.py",
            f"world:={world}", f"trajectory:={kind}", f"x:={start[0]}", f"y:={start[1]}",
-           f"yaw:={start[2]}", f"controller:={controller}",
+           f"yaw:={start[2]}",
            f"avoidance:={'true' if avoidance else 'false'}",
            f"use_connector:={'true' if params.get('connector', True) else 'false'}",
            f"run_name:={run_name}", f"log_dir:={LOG_TMP}", f"extra_params:={extra}"]
@@ -78,11 +78,9 @@ def run(name, controller="smc", avoidance=True, suffix=""):
 
 if __name__ == "__main__":
     os.environ.setdefault("TURTLEBOT3_MODEL", "burger")
-    names = sys.argv[1:] or list(SCENARIOS) + ["fig8_obstacles_noavoid", "fig8_offset_kanayama"]
+    names = sys.argv[1:] or list(SCENARIOS) + ["fig8_obstacles_noavoid"]
     for n in names:
         if n == "fig8_obstacles_noavoid":
             run("fig8_obstacles", avoidance=False, suffix="_noavoid")
-        elif n.endswith("_kanayama"):
-            run(n[: -len("_kanayama")], controller="kanayama", suffix="_kanayama")
         else:
             run(n)

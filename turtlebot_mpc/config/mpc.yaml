@@ -1,0 +1,31 @@
+# Controller, avoidance and trajectory defaults shared by simulation and hardware.
+mpc_tracker:
+  ros__parameters:
+    control_rate: 20.0
+    mpc:
+      horizon: 15          # prediction steps
+      dt: 0.1              # prediction step [s] -> 1.5 s horizon
+      q_long: 80.0         # along-track position weight
+      q_lat: 200.0         # cross-track position weight
+      q_th: 3.0            # heading weight
+      terminal: 4.0        # terminal weight multiplier
+      r_v: 1.0             # input deviation weights
+      r_w: 0.05
+      rd_v: 20.0           # input rate weights
+      rd_w: 0.6
+      delay_steps: 1       # control periods between command and effect (Gazebo: 1)
+      dist_gain: 0.04      # offset-free disturbance observer gain (0 disables)
+    avoidance: true
+    avoid:
+      r_safe: 0.30
+      d_max: 0.9
+      lookahead: 1.5
+      lookbehind: 0.35
+      max_slope: 0.5
+      r_hard: 0.16
+      funnel: 0.3
+    stop_distance: 0.22
+    slow_distance: 0.45
+    cruise_speed: 0.15
+    margin: 0.75
+    accel: 0.25

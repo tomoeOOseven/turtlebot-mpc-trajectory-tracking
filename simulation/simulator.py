@@ -13,6 +13,7 @@ Sensors:
 The controller side is the unchanged package code (Tracker).
 """
 import math
+from collections import deque
 import os
 import sys
 from dataclasses import dataclass, field
@@ -20,11 +21,11 @@ from dataclasses import dataclass, field
 import numpy as np
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, os.path.join(HERE, "..", "turtlebot3_smc"))
+sys.path.insert(0, os.path.join(HERE, "..", "turtlebot_mpc"))
 
-from turtlebot3_smc.avoidance import ObstacleMemory, scan_to_points  # noqa: E402
-from turtlebot3_smc.robot import RobotLimits, unicycle_step, limits_for  # noqa: E402
-from turtlebot3_smc.tracker import Tracker  # noqa: E402
+from turtlebot_mpc.avoidance import ObstacleMemory, scan_to_points  # noqa: E402
+from turtlebot_mpc.robot import RobotLimits, unicycle_step, limits_for  # noqa: E402
+from turtlebot_mpc.tracker import Tracker  # noqa: E402
 
 
 @dataclass
@@ -85,6 +86,8 @@ class Disturbance:
     lag: float = 0.08            # wheel-speed time constant [s]
     pose_noise: tuple = (0.003, 0.003, 0.005)
     lidar_noise: float = 0.01
+    delay: int = 1               # command latency in control periods (Create 3: about 4)
+    w_gain: float = 1.0          # yaw-rate gain of the base (Create 3 turned about 12 % more)
 
 
 def simulate(traj, start_pose, controller, tracker_params=None, world: World = None,
@@ -105,7 +108,7 @@ def simulate(traj, start_pose, controller, tracker_params=None, world: World = N
     t_max = t_max or traj.duration * 2.5 + 20.0
     pose = tuple(start_pose)
     wl = wr = 0.0
-    cmd = (0.0, 0.0)               # command applied during this period (latency 1)
+    queue = deque([(0.0, 0.0)] * max(1, dist.delay))   # commands in flight (latency >= 1)
     rows = []
     collided = False
     min_clear = math.inf
@@ -140,7 +143,8 @@ def simulate(traj, start_pose, controller, tracker_params=None, world: World = N
         rows.append(log)
         if trk.done:
             break
-        applied, cmd = cmd, (v, w)
+        queue.append((v, w))
+        applied = queue.popleft()
         # ---- plant
         wl_cmd = applied[0] - half * applied[1]
         wr_cmd = applied[0] + half * applied[1]
@@ -152,7 +156,7 @@ def simulate(traj, start_pose, controller, tracker_params=None, world: World = N
             wr = max(-lim.max_wheel_speed, min(lim.max_wheel_speed, wr))
             gl, gr = wl * (1 - dist.slip_left), wr * (1 - dist.slip_right)
             vb = 0.5 * (gl + gr) + dist.v_bias
-            wb = (gr - gl) / lim.wheel_separation + dist.w_bias \
+            wb = dist.w_gain * (gr - gl) / lim.wheel_separation + dist.w_bias \
                 + dist.w_amp * math.sin(2 * math.pi * dist.w_freq * t)
             pose = unicycle_step(pose, vb, wb, h)
             t += h
