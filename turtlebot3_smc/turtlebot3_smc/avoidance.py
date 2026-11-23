@@ -27,8 +27,13 @@ import numpy as np
 # sensor processing
 # --------------------------------------------------------------------------
 def scan_to_points(ranges, angle_min, angle_increment, range_min, range_max,
-                   robot_pose, lidar_xy_yaw=(-0.032, 0.0, 0.0), max_use_range=None):
-    """LaserScan ranges -> obstacle points in the world frame (N x 2)."""
+                   robot_pose, lidar_xy_yaw=(-0.032, 0.0, 0.0), max_use_range=None,
+                   self_radius=0.0):
+    """LaserScan ranges -> obstacle points in the world frame (N x 2).
+
+    Points closer than `self_radius` to the base centre are the robot's own body
+    (standoffs, cables) and are dropped.
+    """
     r = np.asarray(ranges, dtype=float)
     ang = angle_min + angle_increment * np.arange(len(r))
     hi = range_max if max_use_range is None else min(range_max, max_use_range)
@@ -38,6 +43,9 @@ def scan_to_points(ranges, angle_min, angle_increment, range_min, range_max,
     # sensor frame -> base frame
     bx = lx + r * np.cos(ang + lyaw)
     by = ly + r * np.sin(ang + lyaw)
+    if self_radius > 0.0:
+        keep = bx * bx + by * by > self_radius * self_radius
+        bx, by = bx[keep], by[keep]
     x, y, th = robot_pose
     c, s = math.cos(th), math.sin(th)
     return np.column_stack((x + c * bx - s * by, y + s * bx + c * by))

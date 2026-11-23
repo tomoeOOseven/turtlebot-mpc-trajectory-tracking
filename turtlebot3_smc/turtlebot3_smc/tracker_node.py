@@ -12,12 +12,14 @@ differ (see config/ and launch/).
 import csv
 import math
 import os
+import signal
 import time
 
 import numpy as np
 import rclpy
 from geometry_msgs.msg import PoseStamped, Twist, TwistStamped
 from nav_msgs.msg import Odometry, Path
+from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile, qos_profile_sensor_data
 from sensor_msgs.msg import LaserScan
@@ -52,6 +54,10 @@ class SMCTrackerNode(Node):
         P("robot_model", os.environ.get("TURTLEBOT3_MODEL", "burger"))
         P("max_linear", 0.0)              # 0 keeps the model's limit
         P("max_angular", 0.0)
+        P("lidar_pose", [0.0, 0.0, 0.0, 0.0])   # [x, y, yaw]; any other length = model default
+        P("self_filter_radius", 0.0)      # drop scan points closer than this to the base centre
+        P("odom_topic", "/odom")
+        P("scan_topic", "/scan")
         P("control_rate", 20.0)
         P("trajectory", "figure8")        # circle | figure8 | random | goal | waypoints
         P("cruise_speed", 0.15)
@@ -106,6 +112,11 @@ class SMCTrackerNode(Node):
                              max_wheel_speed=g("max_linear").value)
         if g("max_angular").value > 0:
             overrides["max_angular"] = g("max_angular").value
+        # LiDAR mounting [x, y, yaw] in the base frame; empty keeps the model's value
+        lidar_pose = list(g("lidar_pose").value)
+        if len(lidar_pose) == 3:
+            overrides.update(lidar_x=float(lidar_pose[0]), lidar_y=float(lidar_pose[1]),
+                             lidar_yaw=float(lidar_pose[2]))
         self.lim = limits_for(g("robot_model").value, **overrides)
         self.rate = float(g("control_rate").value)
 
@@ -128,8 +139,9 @@ class SMCTrackerNode(Node):
         self.actual_path = Path()
         self.actual_path.header.frame_id = "world"
 
-        self.create_subscription(Odometry, "/odom", self.on_odom, 20)
-        self.create_subscription(LaserScan, "/scan", self.on_scan, qos_profile_sensor_data)
+        self.create_subscription(Odometry, g("odom_topic").value, self.on_odom, 20)
+        self.create_subscription(LaserScan, g("scan_topic").value, self.on_scan,
+                                 qos_profile_sensor_data)
         latched = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
         self.ref_path_pub = self.create_publisher(Path, "~/reference_path", latched)
         self.act_path_pub = self.create_publisher(Path, "~/actual_path", 10)
@@ -139,7 +151,11 @@ class SMCTrackerNode(Node):
         self.timer = self.create_timer(1.0 / self.rate, self.on_timer)
         self.get_logger().info(
             f"SMC tracker ready: model={g('robot_model').value} trajectory={g('trajectory').value} "
-            f"controller={g('controller').value} avoidance={g('avoidance').value}")
+            f"controller={g('controller').value} avoidance={g('avoidance').value} "
+            f"lidar=({self.lim.lidar_x:.3f}, {self.lim.lidar_y:.3f}, "
+            f"{math.degrees(self.lim.lidar_yaw):.0f} deg) "
+            f"self_filter={g('self_filter_radius').value:.2f} m "
+            f"topics={g('odom_topic').value},{g('scan_topic').value}")
 
     # ------------------------------------------------------------------ sensors
     def on_odom(self, msg: Odometry):
@@ -155,7 +171,8 @@ class SMCTrackerNode(Node):
         lid = (self.lim.lidar_x, self.lim.lidar_y, self.lim.lidar_yaw)
         pts = scan_to_points(msg.ranges, msg.angle_min, msg.angle_increment, msg.range_min,
                              msg.range_max, pose, lid,
-                             max_use_range=float(self.get_parameter("scan_max_range").value))
+                             max_use_range=float(self.get_parameter("scan_max_range").value),
+                             self_radius=float(self.get_parameter("self_filter_radius").value))
         self.scan_stamp = self.now()
         self.mem.add(pts, self.scan_stamp)
 
@@ -360,17 +377,35 @@ class SMCTrackerNode(Node):
             pass
         if self.log_file:
             self.log_file.close()
-        super().destroy_node()
+            self.log_file = None
+        try:
+            super().destroy_node()
+        except Exception:  # noqa: BLE001  (context already gone; nothing left to clean up)
+            pass
 
 
 def main(args=None):
-    rclpy.init(args=args)
+    # Handle Ctrl-C ourselves: rclpy's default handler shuts the context down first,
+    # after which the final zero command in destroy_node() can no longer be published.
+    try:
+        from rclpy.signals import SignalHandlerOptions
+        rclpy.init(args=args, signal_handler_options=SignalHandlerOptions.NO)
+    except (ImportError, TypeError):
+        rclpy.init(args=args)
+    # SIGINT may arrive ignored (background start, some launchers); SIGTERM comes from kill
+    # and launch escalation. Both must stop the robot through the cleanup path below.
+    signal.signal(signal.SIGINT, signal.default_int_handler)
+    signal.signal(signal.SIGTERM, lambda *_: (_ for _ in ()).throw(KeyboardInterrupt()))
     node = SMCTrackerNode()
     try:
         rclpy.spin(node)
-    except (KeyboardInterrupt, SystemExit):
+    except (KeyboardInterrupt, SystemExit, ExternalShutdownException):
         pass
     finally:
+        if rclpy.ok():
+            for _ in range(3):              # a few copies in case one is dropped on Wi-Fi
+                node.publish_cmd(0.0, 0.0)
+                time.sleep(0.02)
         node.destroy_node()
         if rclpy.ok():
             rclpy.shutdown()

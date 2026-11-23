@@ -35,12 +35,18 @@ def generate_launch_description():
                               description="false: call ~/start when the area is clear"),
         DeclareLaunchArgument("run_name", default_value=""),
         DeclareLaunchArgument("rviz", default_value="false"),
+        DeclareLaunchArgument("robot", default_value="turtlebot3",
+                              description="turtlebot3 | turtlebot4 (loads config/turtlebot4.yaml)"),
         DeclareLaunchArgument("extra_params", default_value=os.path.join(pkg, "config", "hardware.yaml")),
     ]
+    hw = os.path.join(pkg, "config", "hardware.yaml")
+    tb4 = os.path.join(pkg, "config", "turtlebot4.yaml")
+    robot_params = PythonExpression(
+        ["'", tb4, "' if '", L("robot"), "'.startswith('turtlebot4') else '", hw, "'"])
     tracker = Node(
         package="turtlebot3_smc", executable="smc_tracker", name="smc_tracker", output="screen",
         parameters=[os.path.join(pkg, "config", "smc.yaml"),
-                    os.path.join(pkg, "config", "hardware.yaml"),
+                    hw, robot_params,
                     L("extra_params"), {
                         "trajectory": L("trajectory"),
                         "controller": L("controller"),

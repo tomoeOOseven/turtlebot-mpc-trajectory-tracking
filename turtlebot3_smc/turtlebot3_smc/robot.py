@@ -30,7 +30,16 @@ PRESETS = {
                           max_angular=1.82, radius=0.22, lidar_x=-0.064),
     "waffle_pi": RobotLimits(wheel_separation=0.287, max_wheel_speed=0.26, max_linear=0.26,
                              max_angular=1.82, radius=0.22, lidar_x=-0.064),
+    # TurtleBot 4 / 4 Lite: iRobot Create 3 base (0.306 m/s top speed, 0.342 m diameter).
+    # The RPLIDAR is mounted turned by +90 deg (scan angle 0 points to the robot's left);
+    # verify with `ros2 run tf2_ros tf2_echo base_link rplidar_link` and override
+    # lidar_x / lidar_yaw if your unit differs.
+    "turtlebot4": RobotLimits(wheel_separation=0.233, wheel_radius=0.0357, max_wheel_speed=0.306,
+                              max_linear=0.306, max_angular=1.9, max_linear_accel=0.5,
+                              max_angular_accel=3.0, radius=0.175, lidar_x=-0.04,
+                              lidar_yaw=math.pi / 2),
 }
+PRESETS["turtlebot4_lite"] = PRESETS["turtlebot4"]
 
 
 def limits_for(model: str, **overrides) -> RobotLimits:

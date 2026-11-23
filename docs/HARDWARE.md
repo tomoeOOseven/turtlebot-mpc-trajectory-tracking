@@ -4,6 +4,45 @@ This guide takes the package from the simulator to a TurtleBot3 Burger (Waffle /
 the same way; set `TURTLEBOT3_MODEL` accordingly). Everything was prepared and tested in Gazebo
 with the stock Burger model; the steps below are what changes on the real robot.
 
+## TurtleBot 4 / 4 Lite (Create 3 base)
+
+The same node runs on a TurtleBot 4 or 4 Lite. `robot:=turtlebot4` loads
+`config/turtlebot4.yaml`, which sets the Create 3 kinematics (0.233 m wheel separation,
+0.306 m/s top speed, 0.175 m radius), the RPLIDAR mounting (turned +90 deg), a 0.22 m self filter
+for the standoffs around the LiDAR, and larger safety distances. Everything else in this guide
+applies; the differences are:
+
+1. **Bringup is already running.** The robot's Raspberry Pi starts the TurtleBot 4 nodes at boot,
+   so skip `turtlebot3_bringup` and `TURTLEBOT3_MODEL`. On the laptop use the robot's
+   `ROS_DOMAIN_ID` and `RMW_IMPLEMENTATION` (see `turtlebot4-setup` on the Pi; the defaults are
+   domain 0 and Fast DDS), then check:
+   ```bash
+   ros2 topic list | grep -E "odom|scan|cmd_vel"   # a /robotN/ prefix means a namespace (step 4)
+   ros2 topic hz /odom ; ros2 topic hz /scan
+   ```
+2. **Undock first**, and dock again to charge after the session:
+   ```bash
+   ros2 action send_goal /undock irobot_create_msgs/action/Undock "{}"
+   ros2 action send_goal /dock   irobot_create_msgs/action/Dock   "{}"
+   ```
+3. **Check the LiDAR orientation once.** `ros2 run tf2_ros tf2_echo base_link rplidar_link` should
+   show a yaw of about +90 deg (1.57 rad). If it differs, pass the measured pose:
+   `-p lidar_pose:="[x, y, yaw]"` via an `extra_params` file. Sanity test: hold a box 0.5 m in
+   front of the robot, start a goal run straight ahead with avoidance on, and the robot must
+   slow and stop (`stop_distance` 0.30 m) rather than drive into it.
+4. **Namespaced robots:** set `odom_topic`, `scan_topic` and `cmd_vel_topic` (for example
+   `/robot1/odom`) in an `extra_params` file.
+5. **Run:**
+   ```bash
+   ros2 launch turtlebot3_smc robot.launch.py robot:=turtlebot4 trajectory:=figure8 size:=0.8 cruise_speed:=0.08 avoidance:=false
+   ros2 service call /smc_tracker/start std_srvs/srv/Trigger
+   ```
+   The startup log line must read `model=turtlebot4 ... lidar=(-0.040, 0.000, 90 deg)`. All the
+   trajectory and obstacle commands below work the same with `robot:=turtlebot4` added.
+6. **Create 3 safety:** the base refuses to drive backwards more than a few centimetres and stops
+   on bumper or cliff events; both are fine for these forward-moving runs. Obstacles must reach
+   the RPLIDAR scan plane (about 0.2 m above the floor on the Lite).
+
 ## 0. What you need
 
 * TurtleBot3 with ROS 2 Humble on the Raspberry Pi (`turtlebot3_bringup`, LDS-01 or LDS-02 LiDAR).

@@ -107,3 +107,28 @@ def test_governor_moves_reference_off_obstacle():
     assert not blocked
     # obstacle sits slightly left, so the free offset closest to zero is to the right
     assert d < -(0.30 + 0.1 - 0.05) + 0.02
+
+
+def test_turtlebot4_lidar_mounting_and_self_filter():
+    tb4 = limits_for("turtlebot4")
+    lid = (tb4.lidar_x, tb4.lidar_y, tb4.lidar_yaw)
+    # LiDAR turned +90 deg: a hit at scan angle -pi/2 lies straight ahead of the robot
+    pts = scan_to_points([1.0], -math.pi / 2, 0.0, 0.1, 10.0, (0.0, 0.0, 0.0), lid)
+    assert np.allclose(pts, [[tb4.lidar_x + 1.0, 0.0]], atol=1e-9)
+    # a standoff 0.12 m from the base centre is removed, a real obstacle is kept
+    pts = scan_to_points([0.16, 1.0], -math.pi / 2, 0.0, 0.1, 10.0, (0.0, 0.0, 0.0), lid,
+                         self_radius=0.22)
+    assert len(pts) == 1 and math.isclose(pts[0, 0], tb4.lidar_x + 1.0)
+
+
+@pytest.mark.parametrize("kind,params", [
+    ("circle", {}), ("figure8", {}), ("random", {"seed": 5}),
+    ("goal", {"goal_x": 1.0, "goal_y": 2.0, "goal_yaw": 2.0}),
+])
+def test_trajectory_respects_turtlebot4_limits(kind, params):
+    tb4 = limits_for("turtlebot4")
+    tr = build_trajectory(kind, (0.3, -0.2, 0.4), tb4, params)
+    t, tab = tr.time_table()
+    vl, vr = body_to_wheels(tab["v"], tab["w"], tb4)
+    assert np.max(np.abs(vl)) <= 0.8 * tb4.max_wheel_speed
+    assert np.max(np.abs(vr)) <= 0.8 * tb4.max_wheel_speed
