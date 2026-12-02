@@ -35,6 +35,17 @@ def main():
     import run_experiments as R               # TurtleBot 4 model, styling, scenarios
     from matplotlib.animation import FuncAnimation
     plt = R.plt
+    if not a.save:
+        # run_experiments selects the file-only "Agg" backend (for its PDFs), which makes
+        # plt.show() a silent no-op; switch back to an on-screen backend for the replay
+        for backend in ("TkAgg", "QtAgg", "Qt5Agg", "MacOSX"):
+            try:
+                plt.switch_backend(backend)
+                break
+            except Exception:  # noqa: BLE001
+                continue
+        else:
+            sys.exit("no on-screen matplotlib backend available; use --save frame.png")
 
     kind, params, start, wname = R.SCENARIOS[SCEN[a.scenario]]
     tr = R.make_traj(kind, params, start)
